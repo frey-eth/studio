@@ -1,0 +1,18 @@
+{
+  "name": "@yelio/comfy-pod",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GPU pod image: auth proxy in front of ComfyUI, and a checksum-verified model downloader. No runtime dependencies.",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "ws": "^8.23.2",
+    "@yelio/providers": "workspace:*",
+    "@yelio/contracts": "workspace:*"
+  }
+}

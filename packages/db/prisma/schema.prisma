@@ -1,0 +1,506 @@
+// Money is stored as integer micro-USD (1 USD = 1_000_000). Times are UTC.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  EDITOR
+  APPROVER
+}
+
+enum Objective {
+  BRAND_AWARENESS
+  USER_ACQUISITION
+  EXPERT_ACQUISITION
+}
+
+enum CampaignStatus {
+  DRAFT
+  RESEARCHING
+  CONCEPTS_READY
+  CONCEPT_SELECTED
+  STORYBOARD_READY
+  PRODUCING
+  IN_REVIEW
+  COMPLETED
+  ARCHIVED
+}
+
+enum AgentType {
+  MARKET_RESEARCHER
+  CREATIVE_DIRECTOR
+  SCRIPT_WRITER
+  STORYBOARD_ARTIST
+  VIDEO_PRODUCER
+  QUALITY_REVIEWER
+}
+
+enum RunStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum ConceptStatus {
+  PROPOSED
+  SELECTED
+  REJECTED
+}
+
+enum StoryboardStatus {
+  DRAFT
+  APPROVED
+  SUPERSEDED
+}
+
+enum AssetKind {
+  KEYFRAME
+  CHARACTER_REFERENCE
+  SCENE_TAKE
+  SCENE_SELECTED
+  VOICEOVER
+  MUSIC
+  SUBTITLE
+  LOGO
+  LUT
+  FONT
+  RENDER
+}
+
+enum GenerationKind {
+  TEXT_TO_IMAGE
+  IMAGE_TO_VIDEO
+}
+
+enum ProviderId {
+  COMFYUI
+  HOSTED
+}
+
+enum JobStatus {
+  QUEUED
+  WAITING_BUDGET
+  SUBMITTED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum SessionStatus {
+  RESERVED
+  STARTING
+  RUNNING
+  STOPPING
+  CLOSED
+  FAILED
+}
+
+enum CostCategory {
+  GPU
+  STORAGE
+  LLM
+  TTS
+  HOSTED_VIDEO
+}
+
+enum ReservationStatus {
+  HELD
+  SETTLED
+  RELEASED
+}
+
+enum RenderStatus {
+  QUEUED
+  RENDERING
+  QA
+  AWAITING_APPROVAL
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+enum QaVerdict {
+  PASS
+  WARN
+  FAIL
+}
+
+enum Decision {
+  APPROVED
+  REJECTED
+}
+
+enum PublicationStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime   @default(now())
+  approvals    Approval[]
+}
+
+model BrandKit {
+  id            String      @id @default(uuid()) @db.Uuid
+  name          String
+  version       Int         @default(1)
+  language      String // BCP 47
+  voiceGuide    String
+  bannedPhrases String[]
+  palette       Json
+  logoAssetId   String?     @db.Uuid
+  lutAssetId    String?     @db.Uuid
+  fontAssetId   String?     @db.Uuid
+  createdAt     DateTime    @default(now())
+  logo          Asset?      @relation("BrandLogo", fields: [logoAssetId], references: [id])
+  lut           Asset?      @relation("BrandLut", fields: [lutAssetId], references: [id])
+  font          Asset?      @relation("BrandFont", fields: [fontAssetId], references: [id])
+  campaigns     Campaign[]
+  characters    Character[]
+
+  @@unique([name, version])
+}
+
+model Character {
+  id          String               @id @default(uuid()) @db.Uuid
+  brandKitId  String               @db.Uuid
+  name        String
+  description String
+  brandKit    BrandKit             @relation(fields: [brandKitId], references: [id])
+  references  CharacterReference[]
+}
+
+model CharacterReference {
+  characterId String    @db.Uuid
+  assetId     String    @db.Uuid
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  asset       Asset     @relation(fields: [assetId], references: [id])
+
+  @@id([characterId, assetId])
+}
+
+model Campaign {
+  id            String           @id @default(uuid()) @db.Uuid
+  brandKitId    String           @db.Uuid
+  name          String
+  objective     Objective
+  brief         Json // validated CampaignBrief
+  status        CampaignStatus   @default(DRAFT)
+  maxCostMicros BigInt?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  brandKit      BrandKit         @relation(fields: [brandKitId], references: [id])
+  research      ResearchReport[]
+  concepts      Concept[]
+  renders       Render[]
+  agentRuns     AgentRun[]
+  costs         CostEntry[]
+}
+
+model AgentRun {
+  id            String    @id @default(uuid()) @db.Uuid
+  campaignId    String    @db.Uuid
+  agent         AgentType
+  status        RunStatus @default(QUEUED)
+  model         String
+  promptVersion String
+  input         Json
+  output        Json?
+  inputTokens   Int?
+  outputTokens  Int?
+  costMicros    BigInt?
+  error         String?
+  createdAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  campaign      Campaign  @relation(fields: [campaignId], references: [id])
+
+  @@index([campaignId, agent])
+}
+
+model ResearchReport {
+  id         String   @id @default(uuid()) @db.Uuid
+  campaignId String   @db.Uuid
+  content    Json // insights with source URLs
+  createdAt  DateTime @default(now())
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+}
+
+model Concept {
+  id         String        @id @default(uuid()) @db.Uuid
+  campaignId String        @db.Uuid
+  batch      Int
+  position   Int // 1..5
+  content    Json
+  status     ConceptStatus @default(PROPOSED)
+  campaign   Campaign      @relation(fields: [campaignId], references: [id])
+  scripts    Script[]
+
+  @@unique([campaignId, batch, position])
+}
+
+model Script {
+  id          String       @id @default(uuid()) @db.Uuid
+  conceptId   String       @db.Uuid
+  version     Int
+  content     Json
+  createdAt   DateTime     @default(now())
+  concept     Concept      @relation(fields: [conceptId], references: [id])
+  storyboards Storyboard[]
+
+  @@unique([conceptId, version])
+}
+
+model Storyboard {
+  id        String           @id @default(uuid()) @db.Uuid
+  scriptId  String           @db.Uuid
+  version   Int
+  status    StoryboardStatus @default(DRAFT)
+  createdAt DateTime         @default(now())
+  script    Script           @relation(fields: [scriptId], references: [id])
+  scenes    Scene[]
+  renders   Render[]
+
+  @@unique([scriptId, version])
+}
+
+model Scene {
+  id                 String          @id @default(uuid()) @db.Uuid
+  storyboardId       String          @db.Uuid
+  position           Int
+  keyframePrompt     String
+  motionPrompt       String
+  voiceLine          String?
+  durationMs         Int
+  characterIds       String[]        @db.Uuid
+  keyframeAssetId    String?         @db.Uuid
+  keyframeApprovedAt DateTime?
+  selectedAssetId    String?         @db.Uuid
+  storyboard         Storyboard      @relation(fields: [storyboardId], references: [id], onDelete: Cascade)
+  keyframe           Asset?          @relation("SceneKeyframe", fields: [keyframeAssetId], references: [id])
+  selected           Asset?          @relation("SceneSelected", fields: [selectedAssetId], references: [id])
+  jobs               GenerationJob[]
+
+  @@unique([storyboardId, position])
+}
+
+model Asset {
+  id             String               @id @default(uuid()) @db.Uuid
+  kind           AssetKind
+  r2Key          String               @unique
+  sha256         String
+  mimeType       String
+  sizeBytes      BigInt
+  width          Int?
+  height         Int?
+  durationMs     Int?
+  jobId          String?              @db.Uuid
+  createdAt      DateTime             @default(now())
+  job            GenerationJob?       @relation("JobOutputs", fields: [jobId], references: [id])
+  brandLogos     BrandKit[]           @relation("BrandLogo")
+  brandLuts      BrandKit[]           @relation("BrandLut")
+  brandFonts     BrandKit[]           @relation("BrandFont")
+  characterRefs  CharacterReference[]
+  keyframeScenes Scene[]              @relation("SceneKeyframe")
+  selectedScenes Scene[]              @relation("SceneSelected")
+  renders        Render[]
+
+  @@index([sha256])
+}
+
+model GenerationJob {
+  id             String         @id @default(uuid()) @db.Uuid
+  idempotencyKey String         @unique
+  sceneId        String?        @db.Uuid
+  kind           GenerationKind
+  provider       ProviderId
+  status         JobStatus      @default(QUEUED)
+  workflowName   String
+  workflowHash   String
+  params         Json // includes seed
+  externalId     String? // ComfyUI prompt_id or hosted task id
+  sessionId      String?        @db.Uuid
+  attempts       Int            @default(0)
+  progress       Int            @default(0)
+  estimateMicros BigInt
+  actualMicros   BigInt?
+  errorCode      String?
+  errorMessage   String?
+  createdAt      DateTime       @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  scene          Scene?         @relation(fields: [sceneId], references: [id])
+  session        GpuSession?    @relation(fields: [sessionId], references: [id])
+  outputs        Asset[]        @relation("JobOutputs")
+  reservation    Reservation?
+
+  @@index([status, createdAt])
+}
+
+model GpuSession {
+  id               String          @id @default(uuid()) @db.Uuid
+  activeSlot       Int?            @unique // 1 while active, null once closed: max one live pod
+  status           SessionStatus   @default(RESERVED)
+  podId            String?         @unique
+  gpuType          String
+  hourlyRateMicros BigInt
+  maxCostMicros    BigInt
+  stopAt           DateTime
+  startedAt        DateTime?
+  readyAt          DateTime?
+  endedAt          DateTime?
+  actualMicros     BigInt?
+  reconciledAt     DateTime?
+  createdAt        DateTime        @default(now())
+  jobs             GenerationJob[]
+  reservation      Reservation?
+}
+
+model BudgetPeriod {
+  id             String        @id @default(uuid()) @db.Uuid
+  category       CostCategory // GPU period also carries STORAGE entries
+  month          String // YYYY-MM
+  limitMicros    BigInt
+  reservedMicros BigInt        @default(0)
+  spentMicros    BigInt        @default(0)
+  alertedPercent Int           @default(0)
+  reservations   Reservation[]
+  entries        CostEntry[]
+
+  @@unique([category, month])
+}
+
+// Every paid action reserves first. Sessions, hosted jobs, LLM and TTS calls draw on
+// the period. A job inside a GPU session draws on that session's allowance and does
+// not increase BudgetPeriod.reservedMicros again.
+model Reservation {
+  id            String            @id @default(uuid()) @db.Uuid
+  refKey        String            @unique // e.g. session:<id>, job:<id>, agent-run:<id>
+  periodId      String            @db.Uuid
+  sessionId     String?           @unique @db.Uuid
+  jobId         String?           @unique @db.Uuid
+  drawsOnPeriod Boolean           @default(true)
+  amountMicros  BigInt
+  status        ReservationStatus @default(HELD)
+  createdAt     DateTime          @default(now())
+  closedAt      DateTime?
+  period        BudgetPeriod      @relation(fields: [periodId], references: [id])
+  session       GpuSession?       @relation(fields: [sessionId], references: [id])
+  job           GenerationJob?    @relation(fields: [jobId], references: [id])
+}
+
+// Append-only. Corrections are new rows.
+model CostEntry {
+  id           String       @id @default(uuid()) @db.Uuid
+  periodId     String       @db.Uuid
+  category     CostCategory
+  campaignId   String?      @db.Uuid
+  sourceType   String
+  sourceId     String
+  amountMicros BigInt
+  estimated    Boolean
+  createdAt    DateTime     @default(now())
+  period       BudgetPeriod @relation(fields: [periodId], references: [id])
+  campaign     Campaign?    @relation(fields: [campaignId], references: [id])
+
+  @@unique([sourceType, sourceId, category, estimated])
+}
+
+model Render {
+  id            String        @id @default(uuid()) @db.Uuid
+  campaignId    String        @db.Uuid
+  storyboardId  String        @db.Uuid
+  version       Int
+  status        RenderStatus  @default(QUEUED)
+  spec          Json // exact inputs: asset ids, filters, brand kit version
+  outputAssetId String?       @db.Uuid
+  createdAt     DateTime      @default(now())
+  campaign      Campaign      @relation(fields: [campaignId], references: [id])
+  storyboard    Storyboard    @relation(fields: [storyboardId], references: [id])
+  output        Asset?        @relation(fields: [outputAssetId], references: [id])
+  qaReports     QaReport[]
+  approvals     Approval[]
+  publications  Publication[]
+
+  @@unique([storyboardId, version])
+}
+
+model QaReport {
+  id        String    @id @default(uuid()) @db.Uuid
+  renderId  String    @db.Uuid
+  verdict   QaVerdict
+  checks    Json // [{id, verdict, measured, expected, blocking}]
+  createdAt DateTime  @default(now())
+  render    Render    @relation(fields: [renderId], references: [id])
+}
+
+model Approval {
+  id             String   @id @default(uuid()) @db.Uuid
+  renderId       String   @db.Uuid
+  userId         String   @db.Uuid
+  decision       Decision
+  renderSha256   String
+  comment        String?
+  overrideReason String?
+  createdAt      DateTime @default(now())
+  render         Render   @relation(fields: [renderId], references: [id])
+  user           User     @relation(fields: [userId], references: [id])
+}
+
+model Publication {
+  id          String            @id @default(uuid()) @db.Uuid
+  renderId    String            @db.Uuid
+  channel     String
+  status      PublicationStatus @default(PENDING)
+  externalId  String?
+  publishedAt DateTime?
+  render      Render            @relation(fields: [renderId], references: [id])
+  metrics     MetricSnapshot[]
+
+  @@unique([renderId, channel])
+}
+
+model MetricSnapshot {
+  id            String      @id @default(uuid()) @db.Uuid
+  publicationId String      @db.Uuid
+  capturedAt    DateTime
+  metrics       Json
+  publication   Publication @relation(fields: [publicationId], references: [id])
+
+  @@unique([publicationId, capturedAt])
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  queue       String
+  jobName     String
+  payload     Json
+  dedupeKey   String    @unique
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt, createdAt])
+}
+
+// Stored result of each Idempotency-Key request.
+model IdempotencyRecord {
+  key         String   @id
+  requestHash String
+  statusCode  Int
+  response    Json
+  createdAt   DateTime @default(now())
+}

@@ -1,0 +1,30 @@
+{
+  "name": "yelio-video-factory",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.10.0",
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,json,mjs}\"",
+    "check": "pnpm build && pnpm lint && pnpm typecheck && pnpm test",
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "db:migrate": "pnpm --filter @yelio/db migrate",
+    "cli": "node --env-file-if-exists=.env apps/worker/dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.13",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

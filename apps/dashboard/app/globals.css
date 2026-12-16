@@ -1,0 +1,17 @@
+@import 'tailwindcss';
+
+body {
+  @apply bg-zinc-950 text-zinc-100 antialiased;
+}
+.card {
+  @apply rounded-xl border border-zinc-800 bg-zinc-900 p-5;
+}
+.btn {
+  @apply rounded-lg bg-amber-400 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-amber-300 disabled:opacity-40;
+}
+.btn-ghost {
+  @apply rounded-lg border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-800 disabled:opacity-40;
+}
+.field {
+  @apply w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-amber-400;
+}

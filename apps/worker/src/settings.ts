@@ -27,7 +27,7 @@ export interface Deps {
   providerFor(podUrl: string, token: string): VideoProvider;
   settings: GpuSettings;
   log: Logger;
-  now(): Date;
+  now: () => Date;
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

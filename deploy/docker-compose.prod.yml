@@ -1,0 +1,88 @@
+# Run from the repository root:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/prod.env up -d --build
+# Only the dashboard is published, on the loopback interface. Reach it through an SSH tunnel,
+# or put a TLS reverse proxy in front of it and set WEB_ORIGIN and COOKIE_SECURE=true.
+name: yelio-video-factory
+
+x-database: &database postgresql://yelio:${POSTGRES_PASSWORD:?}@postgres:5432/yelio
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: '3' }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: yelio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: yelio
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U yelio -d yelio]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    logging: *logging
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build: { context: .., dockerfile: deploy/node.Dockerfile, target: worker }
+    image: yelio-video-factory-worker
+    command: [node, node_modules/prisma/build/index.js, migrate, deploy]
+    working_dir: /app/packages/db
+    environment: { DATABASE_URL: *database }
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      DATABASE_URL: *database
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3010}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      GPU_BACKEND: runpod
+      GPU_BUDGET_LIMIT_USD: ${GPU_BUDGET_LIMIT_USD:?}
+      KEYFRAME_CHECKPOINT: ${KEYFRAME_CHECKPOINT:-flux1-schnell-fp8.safetensors}
+    volumes: [storage:/data/storage]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    image: yelio-video-factory-worker
+    pull_policy: never # built by the migrate service
+    restart: unless-stopped
+    logging: *logging
+    env_file: [prod.env]
+    environment:
+      DATABASE_URL: *database
+      REDIS_URL: redis://redis:6379
+      GPU_BACKEND: runpod
+      STORAGE_LOCAL_DIR: /data/storage
+    volumes: [storage:/data/storage]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    build: { context: .., dockerfile: deploy/node.Dockerfile, target: web }
+    restart: unless-stopped
+    logging: *logging
+    ports: ['127.0.0.1:3010:3010']
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:

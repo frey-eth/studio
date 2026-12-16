@@ -1,0 +1,13 @@
+[
+  { "name": "image minimal", "valid": true, "kind": "TEXT_TO_IMAGE", "params": { "prompt": "a", "seed": 0, "checkpoint": "x.safetensors" } },
+  { "name": "video defaults", "valid": true, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 5, "inputImageKey": "inputs/a.png" } },
+  { "name": "video short", "valid": true, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 5, "inputImageKey": "inputs/a.png", "lengthFrames": 25, "width": 512, "height": 768 } },
+  { "name": "empty prompt", "valid": false, "kind": "TEXT_TO_IMAGE", "params": { "prompt": "", "seed": 0, "checkpoint": "x" } },
+  { "name": "missing seed", "valid": false, "kind": "TEXT_TO_IMAGE", "params": { "prompt": "a", "checkpoint": "x" } },
+  { "name": "negative seed", "valid": false, "kind": "TEXT_TO_IMAGE", "params": { "prompt": "a", "seed": -1, "checkpoint": "x" } },
+  { "name": "width not multiple of 16", "valid": false, "kind": "TEXT_TO_IMAGE", "params": { "prompt": "a", "seed": 1, "checkpoint": "x", "width": 700 } },
+  { "name": "frames not 4n+1", "valid": false, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 1, "inputImageKey": "inputs/a.png", "lengthFrames": 24 } },
+  { "name": "too many frames", "valid": false, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 1, "inputImageKey": "inputs/a.png", "lengthFrames": 125 } },
+  { "name": "wrong fps", "valid": false, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 1, "inputImageKey": "inputs/a.png", "fps": 30 } },
+  { "name": "video without image", "valid": false, "kind": "IMAGE_TO_VIDEO", "params": { "prompt": "a", "seed": 1 } }
+]

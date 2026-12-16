@@ -40,3 +40,36 @@ When real GPUs are enabled, run `pnpm -s cli watchdog` as a service: it is what 
 - [Database schema](packages/db/prisma/schema.prisma)
 - [Verified facts and open assumptions](docs/verified-facts.md)
 - [VPS discovery](docs/vps-discovery.md)
+
+## Web app (API + dashboard)
+
+The HTTP API is Go (`apps/api`); the worker (TypeScript) runs GPU jobs; the dashboard is
+Next.js (`apps/dashboard`). Prisma migrations in `packages/db` own the schema.
+
+Local run, after `pnpm infra:up && pnpm db:migrate && pnpm build` with `GPU_BACKEND=fake`:
+
+```bash
+set -a; . ./.env; set +a
+go -C apps/api build -o "$PWD/.data/api" . && .data/api            # API on :8080
+node --env-file=.env apps/worker/dist/main.js                     # worker
+pnpm --filter @yelio/dashboard dev                                # http://localhost:3010
+```
+
+Create a user (password 12+ characters, read from `YELIO_PASSWORD`):
+`api create-user you@example.com ADMIN`.
+
+### Server
+
+`deploy/docker-compose.prod.yml` runs Postgres, Redis, API, worker and dashboard. Secrets go in
+`deploy/prod.env` (git-ignored): the `RUNPOD_*` values, `POD_TOKEN_SECRET`, `POSTGRES_PASSWORD`,
+`GPU_BUDGET_LIMIT_USD`, and a `POD_NAMESPACE` that no other worker uses.
+
+```bash
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/prod.env up -d --build
+```
+
+Only `127.0.0.1:3010` is published. Open it through a tunnel:
+`ssh -N -L 3010:127.0.0.1:3010 <server>`.
+
+Each database has its own budget ledger: two installations on one RunPod account do not share
+a spending limit, so split the cap between them.

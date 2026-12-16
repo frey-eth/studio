@@ -12,6 +12,7 @@ const Env = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     DATABASE_URL: z.string().startsWith('postgres'),
+    REDIS_URL: z.string().startsWith('redis').default('redis://localhost:56379'),
     GPU_BACKEND: z.enum(['fake', 'runpod']).default('fake'),
     GPU_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(GPU_BUDGET_CEILING_USD).default(47),
     GPU_SESSION_MAX_USD: z.coerce.number().positive().max(GPU_BUDGET_CEILING_USD).default(2),

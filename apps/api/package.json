@@ -1,0 +1,14 @@
+{
+  "name": "@yelio/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HTTP API (Go). Writes state and outbox rows; the TypeScript worker does the work.",
+  "scripts": {
+    "build": "go build -o dist/api .",
+    "typecheck": "go vet ./...",
+    "test": "go test ./..."
+  },
+  "devDependencies": {
+    "@yelio/db": "workspace:*"
+  }
+}

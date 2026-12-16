@@ -60,3 +60,12 @@ Carried forward:
 | No GPU stock in the volume's data center | pick the data center from catalog availability; queue and alert; fallback if enabled |
 | Cold start eats budget | batch jobs per session; measure boot time in M1b |
 | Rendering overloads the shared VPS | CPU and memory limits; measure in M2 |
+
+## Decision 2026-12-16: the API is written in Go
+
+The owner asked for the API in Go instead of NestJS. Go serves HTTP and writes state plus
+outbox rows; the TypeScript worker still owns GPU sessions, budget reservation and providers.
+Shared rules (generation parameters) are tested on both sides against
+`packages/contracts/fixtures/`. Built: auth, keyframe upload, jobs, budget view, GPU sessions
+and stop, event stream, dashboard, VPS compose. Not built: campaigns, concepts, storyboards,
+rendering, QA, approval. `PUT /budget/GPU` is refused: the limit is server configuration.

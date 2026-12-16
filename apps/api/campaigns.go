@@ -144,7 +144,12 @@ func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request, _ User) err
 			FROM "Concept" k WHERE k."campaignId" = c."id" AND k."batch" = (SELECT MAX("batch") FROM "Concept" WHERE "campaignId" = c."id")), '[]'),
 		'research', (SELECT "content" FROM "ResearchReport" WHERE "campaignId" = c."id" ORDER BY "createdAt" DESC LIMIT 1),
 		'run', (SELECT json_build_object('status', a."status", 'error', a."error") FROM "AgentRun" a
-			WHERE a."campaignId" = c."id" AND a."agent" = 'CREATIVE_DIRECTOR' ORDER BY a."createdAt" DESC LIMIT 1),
+			WHERE a."campaignId" = c."id" AND a."agent" IN ('CREATIVE_DIRECTOR','STORYBOARD_ARTIST') ORDER BY a."createdAt" DESC LIMIT 1),
+		'scenes', COALESCE((SELECT json_agg(json_build_object('id', n."id", 'position', n."position", 'keyframePrompt', n."keyframePrompt",
+				'motionPrompt', n."motionPrompt", 'voiceLine', n."voiceLine", 'durationMs', n."durationMs") ORDER BY n."position")
+			FROM "Scene" n WHERE n."storyboardId" = (SELECT b."id" FROM "Storyboard" b
+				JOIN "Script" sc ON sc."id" = b."scriptId" JOIN "Concept" k ON k."id" = sc."conceptId"
+				WHERE k."campaignId" = c."id" AND k."status" = 'SELECTED' ORDER BY b."createdAt" DESC LIMIT 1)), '[]'),
 		'costMicros', (SELECT COALESCE(SUM("amountMicros"), 0)::text FROM "CostEntry" WHERE "campaignId" = c."id"))
 		FROM "Campaign" c WHERE c."id" = $1`, id).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -157,19 +162,15 @@ func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request, _ User) err
 	return nil
 }
 
-// generateConcepts queues one paid run. The campaign row lock stops a double click paying twice.
-func (s *Server) generateConcepts(w http.ResponseWriter, r *http.Request, _ User) error {
-	id := r.PathValue("id")
-	if _, err := uuid.Parse(id); err != nil {
-		return notFound
-	}
+// queueRun queues one paid agent run. The campaign row lock stops a double click paying twice.
+func (s *Server) queueRun(w http.ResponseWriter, r *http.Request, campaign, agent string, input map[string]string) error {
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(r.Context())) }()
 	var found string
-	err = tx.QueryRow(r.Context(), `SELECT "id" FROM "Campaign" WHERE "id" = $1 FOR UPDATE`, id).Scan(&found)
+	err = tx.QueryRow(r.Context(), `SELECT "id" FROM "Campaign" WHERE "id" = $1 FOR UPDATE`, campaign).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return notFound
 	}
@@ -178,20 +179,23 @@ func (s *Server) generateConcepts(w http.ResponseWriter, r *http.Request, _ User
 	}
 	var active int
 	if err := tx.QueryRow(r.Context(),
-		`SELECT count(*) FROM "AgentRun" WHERE "campaignId" = $1 AND "status" IN ('QUEUED','RUNNING')`, id).Scan(&active); err != nil {
+		`SELECT count(*) FROM "AgentRun" WHERE "campaignId" = $1 AND "status" IN ('QUEUED','RUNNING')`, campaign).Scan(&active); err != nil {
 		return err
 	}
 	if active > 0 {
 		return fail(409, "INVALID_STATE", "a run is already in progress")
 	}
 	run := uuid.NewString()
+	body, _ := json.Marshal(input)
 	if _, err := tx.Exec(r.Context(),
 		`INSERT INTO "AgentRun" ("id", "campaignId", "agent", "model", "promptVersion", "input")
-		 VALUES ($1, $2, 'CREATIVE_DIRECTOR', '', 'concepts-v1', '{}')`, run, id); err != nil {
+		 VALUES ($1, $2, $3::text::"AgentType", '', 'v1', $4)`, run, campaign, agent, body); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE "Campaign" SET "status" = 'RESEARCHING', "updatedAt" = $2 WHERE "id" = $1`, id, time.Now().UTC()); err != nil {
-		return err
+	if agent == "CREATIVE_DIRECTOR" {
+		if _, err := tx.Exec(r.Context(), `UPDATE "Campaign" SET "status" = 'RESEARCHING', "updatedAt" = $2 WHERE "id" = $1`, campaign, time.Now().UTC()); err != nil {
+			return err
+		}
 	}
 	if err := addOutbox(r.Context(), tx, "llm", "concepts", "concepts-"+run, map[string]string{"runId": run}); err != nil {
 		return err
@@ -200,6 +204,85 @@ func (s *Server) generateConcepts(w http.ResponseWriter, r *http.Request, _ User
 		return err
 	}
 	writeJSON(w, 202, map[string]string{"operationId": run, "status": "QUEUED"})
+	return nil
+}
+
+func (s *Server) generateConcepts(w http.ResponseWriter, r *http.Request, _ User) error {
+	id := r.PathValue("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return notFound
+	}
+	return s.queueRun(w, r, id, "CREATIVE_DIRECTOR", map[string]string{})
+}
+
+func (s *Server) generateStoryboard(w http.ResponseWriter, r *http.Request, _ User) error {
+	id := r.PathValue("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return notFound
+	}
+	var campaign, status string
+	err := s.db.QueryRow(r.Context(), `SELECT "campaignId", "status"::text FROM "Concept" WHERE "id" = $1`, id).Scan(&campaign, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound
+	}
+	if err != nil {
+		return err
+	}
+	if status != "SELECTED" {
+		return fail(409, "INVALID_STATE", "select the concept first")
+	}
+	return s.queueRun(w, r, campaign, "STORYBOARD_ARTIST", map[string]string{"conceptId": id})
+}
+
+// The same list as the worker's brand guard (apps/worker/src/agents.ts).
+var alwaysBanned = []string{"dating", "matchmaking", "hẹn hò", "mai mối", "tìm người yêu"}
+
+// updateScene lets a person rewrite a scene; the brand guard still applies.
+func (s *Server) updateScene(w http.ResponseWriter, r *http.Request, _ User) error {
+	id := r.PathValue("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return notFound
+	}
+	var b struct {
+		KeyframePrompt string `json:"keyframePrompt"`
+		MotionPrompt   string `json:"motionPrompt"`
+		VoiceLine      string `json:"voiceLine"`
+		DurationMs     int    `json:"durationMs"`
+	}
+	if err := decode(w, r, &b); err != nil {
+		return err
+	}
+	if !text(b.KeyframePrompt, 1, 4000) || !text(b.MotionPrompt, 1, 4000) || len([]rune(b.VoiceLine)) > 1000 ||
+		b.DurationMs < 1000 || b.DurationMs > 5000 {
+		return invalid("prompts are required and a scene lasts 1 to 5 seconds")
+	}
+	var banned []string
+	err := s.db.QueryRow(r.Context(), `SELECT k."bannedPhrases" FROM "Scene" n
+		JOIN "Storyboard" b ON b."id" = n."storyboardId" JOIN "Script" sc ON sc."id" = b."scriptId"
+		JOIN "Concept" co ON co."id" = sc."conceptId" JOIN "Campaign" c ON c."id" = co."campaignId"
+		JOIN "BrandKit" k ON k."id" = c."brandKitId" WHERE n."id" = $1`, id).Scan(&banned)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound
+	}
+	if err != nil {
+		return err
+	}
+	all := strings.ToLower(b.KeyframePrompt + "\n" + b.MotionPrompt + "\n" + b.VoiceLine)
+	for _, phrase := range append(banned, alwaysBanned...) {
+		if phrase != "" && strings.Contains(all, strings.ToLower(phrase)) {
+			return fail(422, "BRAND_VIOLATION", "banned phrase: "+phrase)
+		}
+	}
+	var voice *string
+	if strings.TrimSpace(b.VoiceLine) != "" {
+		voice = &b.VoiceLine
+	}
+	if _, err := s.db.Exec(r.Context(),
+		`UPDATE "Scene" SET "keyframePrompt" = $2, "motionPrompt" = $3, "voiceLine" = $4, "durationMs" = $5 WHERE "id" = $1`,
+		id, b.KeyframePrompt, b.MotionPrompt, voice, b.DurationMs); err != nil {
+		return err
+	}
+	w.WriteHeader(204)
 	return nil
 }
 

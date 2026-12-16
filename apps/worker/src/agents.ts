@@ -1,5 +1,12 @@
 import { BudgetExceededError, usdToMicros, type BudgetLedger } from '@yelio/budget';
-import { CampaignBrief, ConceptSet, ResearchInsights, type Concept } from '@yelio/contracts';
+import {
+  CampaignBrief,
+  Concept,
+  ConceptSet,
+  ResearchInsights,
+  Script,
+  Storyboard,
+} from '@yelio/contracts';
 import type { Db } from '@yelio/db';
 import { emitEvent } from '@yelio/orchestration';
 import type { Logger } from '@yelio/telemetry';
@@ -9,14 +16,14 @@ import { LlmReplyError, type Llm, type LlmReply } from './llm.js';
 export const PROMPT_VERSION = 'concepts-v1';
 /** Held against the LLM budget before each call, then settled at the real cost. */
 const HOLD_MICROS = usdToMicros(1);
-const STALE_RUN_MS = 20 * 60_000;
+const STALE_RUN_MS = 40 * 60_000;
 
 /** Yelio is never positioned as a dating app. Brand Kits can add phrases, not remove these. */
 const ALWAYS_BANNED = ['dating', 'matchmaking', 'hẹn hò', 'mai mối', 'tìm người yêu'];
 
-export function bannedHits(concepts: Concept[], banned: readonly string[]): string[] {
-  const text = concepts
-    .flatMap((c) => Object.values(c))
+export function bannedHits(items: readonly object[], banned: readonly string[]): string[] {
+  const text = items
+    .flatMap((c) => Object.values(c) as unknown[])
     .join('\n')
     .normalize('NFC')
     .toLowerCase();
@@ -61,7 +68,7 @@ export class ConceptAgents {
     const { campaign } = run;
     try {
       const { llm } = this.deps;
-      if (!llm) throw new Error('Chưa cấu hình ANTHROPIC_API_KEY trên máy chủ');
+      if (!llm) throw new Error('Chưa cấu hình Claude trên máy chủ (CLAUDE_CODE_OAUTH_TOKEN hoặc ANTHROPIC_API_KEY)');
       const brand = campaign.brandKit;
       const brief = CampaignBrief.parse(campaign.brief);
       const system = [
@@ -72,6 +79,10 @@ export class ConceptAgents {
       ].join('\n\n');
       const task = `Objective: ${campaign.objective}\nCampaign brief:\n${JSON.stringify(brief, null, 2)}`;
 
+      if (run.agent === 'STORYBOARD_ARTIST') {
+        await this.storyboard(llm, run, system, brief, brand.bannedPhrases);
+        return;
+      }
       const insights = await this.research(llm, campaign.id, system, task);
 
       const prompt = [
@@ -137,6 +148,107 @@ export class ConceptAgents {
       log.error({ runId, err: error }, 'concept run failed');
       await this.fail(runId, campaign.id, error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** Script, then scenes, for the concept named in the run input. */
+  private async storyboard(
+    llm: Llm,
+    run: { id: string; campaignId: string; input: unknown },
+    system: string,
+    brief: CampaignBrief,
+    banned: readonly string[],
+  ): Promise<void> {
+    const { db, now } = this.deps;
+    const { conceptId } = run.input as { conceptId: string };
+    const concept = await db.concept.findFirstOrThrow({
+      where: { id: conceptId, campaignId: run.campaignId },
+    });
+    const usage = { inputTokens: 0, outputTokens: 0, costMicros: 0n };
+    const ask = async (ref: string, prompt: string, schema: z.ZodType) => {
+      const reply = await this.call(llm, `${run.id}:${ref}`, run.campaignId, {
+        system,
+        prompt,
+        schema,
+      });
+      usage.inputTokens += reply.inputTokens;
+      usage.outputTokens += reply.outputTokens;
+      usage.costMicros += reply.costMicros;
+      return reply.text;
+    };
+
+    const chosen = JSON.stringify(Concept.parse(concept.content));
+    const script = parse(
+      Script,
+      await ask(
+        'script',
+        `CHOSEN CONCEPT:\n${chosen}\n\nBrief:\n${JSON.stringify(brief)}\n\nWrite the voice-over script for a ${brief.durationSec}-second vertical video, about 2 to 3 words per second. One sentence or phrase per line.`,
+        Script,
+      ),
+    );
+
+    const min = brief.durationSec * 800;
+    const max = brief.durationSec * 1200;
+    let feedback = '';
+    let problem = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { scenes } = parse(
+        Storyboard,
+        await ask(
+          `scenes${attempt}`,
+          `SCRIPT TO STORYBOARD:\n${JSON.stringify(script)}\n\nConcept:\n${chosen}\n\n` +
+            `Split it into 1 to 8 scenes of 1000 to 5000 ms each, ${brief.durationSec * 1000} ms in total. ` +
+            'For each scene write keyframePrompt (in English: the first frame as a photograph, no text or logos), ' +
+            'motionPrompt (in English: one simple camera or subject movement) and voiceLine (the script words spoken, or null). ' +
+            'Describe recurring people the same way every time.' +
+            feedback,
+          Storyboard,
+        ),
+      );
+      const total = scenes.reduce((sum, s) => sum + s.durationMs, 0);
+      const hits = bannedHits([...scenes, { lines: script.lines.join('\n') }], banned);
+      if (scenes.length < 1 || scenes.length > 8) problem = `${scenes.length} cảnh (cần 1 đến 8)`;
+      else if (scenes.some((s) => s.durationMs < 1000 || s.durationMs > 5000))
+        problem = 'có cảnh ngoài khoảng 1 đến 5 giây';
+      else if (total < min || total > max)
+        problem = `tổng ${total / 1000}s, cần khoảng ${brief.durationSec}s`;
+      else if (hits.length > 0) problem = `dùng cụm từ bị cấm: ${hits.join(', ')}`;
+      else {
+        await db.$transaction(async (tx) => {
+          const last = await tx.script.aggregate({
+            _max: { version: true },
+            where: { conceptId },
+          });
+          const saved = await tx.script.create({
+            data: { conceptId, version: (last._max.version ?? 0) + 1, content: script },
+          });
+          await tx.storyboard.create({
+            data: {
+              scriptId: saved.id,
+              version: 1,
+              scenes: {
+                create: scenes.map((scene, i) => ({
+                  ...scene,
+                  position: i + 1,
+                  characterIds: [],
+                })),
+              },
+            },
+          });
+          await tx.agentRun.update({
+            where: { id: run.id },
+            data: { status: 'SUCCEEDED', finishedAt: now(), model: llm.model, ...usage },
+          });
+          await tx.campaign.update({
+            where: { id: run.campaignId },
+            data: { status: 'STORYBOARD_READY' },
+          });
+          await emitEvent(tx, 'campaign.updated', { campaignId: run.campaignId });
+        });
+        return;
+      }
+      feedback = `\n\nYour previous answer was rejected (${problem}). Fix that.`;
+    }
+    throw new Error(`Storyboard bị loại: ${problem}`);
   }
 
   private async research(
@@ -230,11 +342,13 @@ export class ConceptAgents {
       where: { id: runId },
       data: { status: 'FAILED', finishedAt: now(), error: message.slice(0, 2000) },
     });
-    const hasConcepts = await db.concept.count({ where: { campaignId } });
-    await db.campaign.update({
-      where: { id: campaignId },
-      data: { status: hasConcepts > 0 ? 'CONCEPTS_READY' : 'DRAFT' },
-    });
+    const concepts = await db.concept.findMany({ where: { campaignId }, select: { status: true } });
+    const status = concepts.some((c) => c.status === 'SELECTED')
+      ? 'CONCEPT_SELECTED'
+      : concepts.length > 0
+        ? 'CONCEPTS_READY'
+        : 'DRAFT';
+    await db.campaign.update({ where: { id: campaignId }, data: { status } });
     await emitEvent(db, 'campaign.updated', { campaignId });
   }
 
@@ -245,7 +359,7 @@ export class ConceptAgents {
       where: { status: 'RUNNING', createdAt: { lt: new Date(now().getTime() - STALE_RUN_MS) } },
     });
     for (const run of stale) {
-      for (const suffix of ['0', '1', 'search', 'shape']) {
+      for (const suffix of ['0', '1', 'search', 'shape', 'script', 'scenes0', 'scenes1']) {
         await ledger.release(`llm:${run.id}:${suffix}`);
       }
       await this.fail(run.id, run.campaignId, 'Worker dừng giữa chừng; hãy thử lại');

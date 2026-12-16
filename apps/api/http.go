@@ -139,6 +139,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/campaigns/{id}", s.handle(nil, s.getCampaign))
 	mux.HandleFunc("POST /api/v1/campaigns/{id}/concepts:generate", s.handle(editor, s.generateConcepts))
 	mux.HandleFunc("POST /api/v1/concepts/{id}/select", s.handle(editor, s.selectConcept))
+	mux.HandleFunc("POST /api/v1/concepts/{id}/storyboard:generate", s.handle(editor, s.generateStoryboard))
+	mux.HandleFunc("PATCH /api/v1/scenes/{id}", s.handle(editor, s.updateScene))
 	mux.HandleFunc("GET /api/v1/budget", s.handle(nil, s.getBudget))
 	mux.HandleFunc("PUT /api/v1/budget/GPU", s.handle(admin, s.putBudget))
 	mux.HandleFunc("GET /api/v1/gpu/sessions", s.handle(nil, s.listSessions))

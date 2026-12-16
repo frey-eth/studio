@@ -1,6 +1,10 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 export interface LlmRequest {
   system: string;
@@ -119,13 +123,113 @@ export class ClaudeLlm implements Llm {
   }
 }
 
+const CliResult = z.object({
+  is_error: z.boolean(),
+  result: z.string().default(''),
+  structured_output: z.unknown().optional(),
+  usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+});
+const CLI_TIMEOUT_MS = 8 * 60_000;
+
+/**
+ * Runs `claude -p` with a subscription token from `claude setup-token`. Plan usage, so
+ * nothing is charged per call. The child process gets no other secret, an empty directory
+ * and no tool except web search when research asks for it.
+ */
+export class ClaudeCodeLlm implements Llm {
+  constructor(
+    private readonly token: string,
+    readonly model: string,
+    private readonly binary = 'claude',
+  ) {}
+
+  async complete(request: LlmRequest): Promise<LlmReply> {
+    const cwd = await mkdtemp(join(tmpdir(), 'yelio-claude-'));
+    const tools = request.maxSearches ? 'WebSearch' : '';
+    const args = [
+      '-p',
+      ...['--output-format', 'json'],
+      ...['--model', this.model],
+      ...['--system-prompt', request.system],
+      ...['--tools', tools],
+      ...(tools ? ['--allowedTools', tools] : []),
+      '--strict-mcp-config',
+      ...['--setting-sources', ''],
+      '--no-session-persistence',
+      ...(request.schema
+        ? ['--json-schema', JSON.stringify(z.toJSONSchema(request.schema, { io: 'input' }))]
+        : []),
+    ];
+    try {
+      const out = await this.exec(args, request.prompt, cwd);
+      let parsed: z.infer<typeof CliResult>;
+      try {
+        parsed = CliResult.parse(JSON.parse(out));
+      } catch {
+        throw new Error(`Claude Code returned no result: ${out.slice(0, 300)}`);
+      }
+      if (parsed.is_error) throw new Error(`Claude Code: ${parsed.result.slice(0, 500)}`);
+      return {
+        text:
+          parsed.structured_output === undefined
+            ? parsed.result
+            : JSON.stringify(parsed.structured_output),
+        inputTokens: parsed.usage.input_tokens,
+        outputTokens: parsed.usage.output_tokens,
+        costMicros: 0n,
+      };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+
+  private exec(args: string[], input: string, cwd: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.binary, args, {
+        cwd,
+        env: {
+          PATH: process.env['PATH'],
+          HOME: cwd,
+          CLAUDE_CODE_OAUTH_TOKEN: this.token,
+          DISABLE_AUTOUPDATER: '1',
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        },
+        timeout: CLI_TIMEOUT_MS,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+      child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        // A failed run still prints its JSON result, which carries the reason.
+        if (out.trim()) resolve(out);
+        else reject(new Error(`Claude Code exited ${String(code)}: ${err.slice(0, 300)}`));
+      });
+      child.stdin.end(input);
+    });
+  }
+}
+
 /** Canned answers for local runs and demos. Costs nothing. */
 export const fakeLlm: Llm = {
   model: 'fake',
   complete(request) {
     const text = request.maxSearches
       ? 'Ghi chú thử nghiệm.'
-      : request.prompt.includes('RESEARCH NOTES')
+      : request.prompt.includes('SCRIPT TO STORYBOARD')
+        ? JSON.stringify({
+            scenes: [1, 2, 3, 4].map((n) => ({
+              keyframePrompt: `test keyframe ${n}, warm morning light`,
+              motionPrompt: 'slow push-in',
+              voiceLine: 'Một ngày mới bắt đầu.',
+              durationMs: 5000,
+            })),
+          })
+        : request.prompt.includes('CHOSEN CONCEPT')
+          ? JSON.stringify({ title: 'Kịch bản thử', lines: ['Một ngày mới bắt đầu.'] })
+          : request.prompt.includes('RESEARCH NOTES')
         ? JSON.stringify({
             concepts: [1, 2, 3, 4, 5].map((n) => ({
               title: `Concept thử ${n}`,

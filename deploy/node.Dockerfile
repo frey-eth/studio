@@ -12,6 +12,8 @@ COPY services services
 RUN pnpm install --frozen-lockfile
 
 FROM source AS worker
+# Used when LLM_BACKEND=claude-code.
+RUN npm install -g @anthropic-ai/claude-code@2.1.332
 RUN pnpm turbo run build --filter=@yelio/worker...
 RUN mkdir -p /data/storage && chown node /data/storage
 ENV NODE_ENV=production

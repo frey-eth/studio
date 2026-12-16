@@ -67,3 +67,14 @@ export const ResearchInsights = z.object({
   insights: z.array(z.object({ finding: z.string(), sourceUrl: z.string() })),
 });
 export type ResearchInsights = z.infer<typeof ResearchInsights>;
+
+export const Script = z.object({ title: z.string(), lines: z.array(z.string()) });
+
+export const StoryboardScene = z.object({
+  keyframePrompt: z.string(),
+  motionPrompt: z.string(),
+  voiceLine: z.string().nullable(),
+  durationMs: z.number().int(),
+});
+/** Scene count and durations are checked after the model replies. */
+export const Storyboard = z.object({ scenes: z.array(StoryboardScene) });

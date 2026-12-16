@@ -17,7 +17,17 @@ interface Detail extends Summary {
   costMicros: string;
   run: { status: string; error: string | null } | null;
   concepts: { id: string; status: string; content: Record<string, string> }[];
+  scenes: Scene[];
   research: { insights: { finding: string; sourceUrl: string }[] } | null;
+}
+
+interface Scene {
+  id: string;
+  position: number;
+  keyframePrompt: string;
+  motionPrompt: string;
+  voiceLine: string | null;
+  durationMs: number;
 }
 
 const post = (path: string, body?: unknown) =>
@@ -110,6 +120,23 @@ export default function Campaigns() {
       form.reset();
       setSelected(id);
     });
+  }
+
+  function saveScene(event: SubmitEvent<HTMLFormElement>, id: string) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void act(() =>
+      api(`/scenes/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          keyframePrompt: value(data, 'keyframePrompt'),
+          motionPrompt: value(data, 'motionPrompt'),
+          voiceLine: value(data, 'voiceLine'),
+          durationMs: Math.round(Number(value(data, 'seconds')) * 1000),
+        }),
+      }),
+    );
   }
 
   const running = detail?.run?.status === 'QUEUED' || detail?.run?.status === 'RUNNING';
@@ -235,7 +262,51 @@ export default function Campaigns() {
               >
                 {k.status === 'SELECTED' ? 'Đã chọn' : 'Chọn concept này'}
               </button>
+              {k.status === 'SELECTED' && (
+                <button
+                  className="btn ml-2"
+                  disabled={running}
+                  onClick={() => void act(() => post(`/concepts/${k.id}/storyboard:generate`))}
+                >
+                  {running ? 'Claude đang viết…' : 'Viết kịch bản và storyboard'}
+                </button>
+              )}
             </article>
+          ))}
+
+          {detail.scenes.length > 0 && <h3 className="font-medium">Storyboard</h3>}
+          {detail.scenes.map((s) => (
+            <form
+              key={`${s.id}-${s.keyframePrompt}-${s.durationMs}`}
+              onSubmit={(e) => saveScene(e, s.id)}
+              className="card space-y-2"
+            >
+              <p className="text-sm text-amber-300">Cảnh {s.position}</p>
+              <label className="block text-xs text-zinc-400">
+                Khung hình đầu
+                <textarea className="field" name="keyframePrompt" defaultValue={s.keyframePrompt} />
+              </label>
+              <label className="block text-xs text-zinc-400">
+                Chuyển động
+                <input className="field" name="motionPrompt" defaultValue={s.motionPrompt} />
+              </label>
+              <label className="block text-xs text-zinc-400">
+                Lời đọc
+                <input className="field" name="voiceLine" defaultValue={s.voiceLine ?? ''} />
+              </label>
+              <div className="flex gap-2">
+                <input
+                  className="field max-w-24"
+                  name="seconds"
+                  type="number"
+                  step="0.5"
+                  min={1}
+                  max={5}
+                  defaultValue={s.durationMs / 1000}
+                />
+                <button className="btn-ghost">Lưu cảnh</button>
+              </div>
+            </form>
           ))}
 
           {detail.research && (

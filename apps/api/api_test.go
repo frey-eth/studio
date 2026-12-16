@@ -278,9 +278,34 @@ func TestCampaignFlow(t *testing.T) {
 	if _, err := s.db.Exec(context.Background(), `INSERT INTO "Concept" ("id","campaignId","batch","position","content") VALUES ($1,$2,1,1,'{"title":"t"}')`, concept, id); err != nil {
 		t.Fatal(err)
 	}
+	editor.json("POST", "/api/v1/concepts/"+concept+"/storyboard:generate", nil, nil, 409)
 	editor.json("POST", "/api/v1/concepts/"+concept+"/select", nil, nil, 204)
 	got := editor.json("GET", "/api/v1/campaigns/"+id, nil, nil, 200)
 	if got["status"] != "CONCEPT_SELECTED" || got["concepts"].([]any)[0].(map[string]any)["status"] != "SELECTED" {
 		t.Fatal(got)
+	}
+
+	ctx := context.Background()
+	if _, err := s.db.Exec(ctx, `UPDATE "AgentRun" SET "status" = 'SUCCEEDED'`); err != nil {
+		t.Fatal(err)
+	}
+	editor.json("POST", "/api/v1/concepts/"+concept+"/storyboard:generate", nil, nil, 202)
+	const scene = "66666666-6666-6666-6666-666666666666"
+	for _, sql := range []string{
+		`INSERT INTO "Script" ("id","conceptId","version","content") VALUES ('44444444-4444-4444-4444-444444444444','` + concept + `',1,'{}')`,
+		`INSERT INTO "Storyboard" ("id","scriptId","version") VALUES ('55555555-5555-5555-5555-555555555555','44444444-4444-4444-4444-444444444444',1)`,
+		`INSERT INTO "Scene" ("id","storyboardId","position","keyframePrompt","motionPrompt","durationMs") VALUES ('` + scene + `','55555555-5555-5555-5555-555555555555',1,'a','b',2000)`,
+	} {
+		if _, err := s.db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := map[string]any{"keyframePrompt": "new", "motionPrompt": "pan", "voiceLine": "Hẹn hò nhé", "durationMs": 3000}
+	editor.json("PATCH", "/api/v1/scenes/"+scene, edit, nil, 422)
+	edit["voiceLine"] = "Chào buổi sáng"
+	editor.json("PATCH", "/api/v1/scenes/"+scene, edit, nil, 204)
+	scenes := editor.json("GET", "/api/v1/campaigns/"+id, nil, nil, 200)["scenes"].([]any)
+	if scenes[0].(map[string]any)["keyframePrompt"] != "new" {
+		t.Fatal(scenes)
 	}
 }

@@ -16,10 +16,12 @@ const Env = z
     GPU_BACKEND: z.enum(['fake', 'runpod']).default('fake'),
     GPU_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(GPU_BUDGET_CEILING_USD).default(47),
     /** Claude spend has its own monthly cap. 'fake' returns canned concepts, for local runs. */
-    LLM_BACKEND: z.enum(['anthropic', 'fake']).default('anthropic'),
+    LLM_BACKEND: z.enum(['anthropic', 'claude-code', 'fake']).default('anthropic'),
     LLM_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(100).default(5),
     LLM_MODEL: z.string().default('claude-opus-5-5'),
     ANTHROPIC_API_KEY: optional,
+    /** From `claude setup-token`, used when LLM_BACKEND=claude-code. */
+    CLAUDE_CODE_OAUTH_TOKEN: optional,
     GPU_SESSION_MAX_USD: z.coerce.number().positive().max(GPU_BUDGET_CEILING_USD).default(2),
     GPU_IDLE_SECONDS: z.coerce.number().int().min(30).default(300),
     /** Time allowed for the pod to boot. The first boot downloads the models, so raise it then. */

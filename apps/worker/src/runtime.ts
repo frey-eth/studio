@@ -6,7 +6,7 @@ import { ComfyUIProvider, LocalStorage, R2Storage, RunPodClient } from '@yelio/p
 import { createLogger, initTelemetry } from '@yelio/telemetry';
 import { ConceptAgents } from './agents.js';
 import { JobRunner } from './jobs.js';
-import { ClaudeLlm, fakeLlm } from './llm.js';
+import { ClaudeCodeLlm, ClaudeLlm, fakeLlm } from './llm.js';
 import { SessionManager } from './sessions.js';
 import type { Deps } from './settings.js';
 
@@ -45,6 +45,16 @@ async function cloudFor(config: Config) {
     await runpod.stop();
   };
   return { client, gpuType: 'RTX 4090', stop };
+}
+
+function textModel(config: Config) {
+  if (config.LLM_BACKEND === 'fake') return fakeLlm;
+  if (config.LLM_BACKEND === 'claude-code') {
+    const token = config.CLAUDE_CODE_OAUTH_TOKEN;
+    return token ? new ClaudeCodeLlm(token, config.LLM_MODEL) : undefined;
+  }
+  const key = config.ANTHROPIC_API_KEY;
+  return key ? new ClaudeLlm(key, config.LLM_MODEL) : undefined;
 }
 
 export async function createRuntime() {
@@ -98,11 +108,7 @@ export async function createRuntime() {
     db,
     log,
     ledger: deps.ledger,
-    llm: fakeText
-      ? fakeLlm
-      : config.ANTHROPIC_API_KEY
-        ? new ClaudeLlm(config.ANTHROPIC_API_KEY, config.LLM_MODEL)
-        : undefined,
+    llm: textModel(config),
     now: deps.now,
     monthlyLimitMicros: usdToMicros(config.LLM_BUDGET_LIMIT_USD),
     ledgerPrefix: fakeText ? 'fake:' : '',

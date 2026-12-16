@@ -19,8 +19,11 @@ async function cloudFor(config: Config) {
     const client = new RunPodClient({
       apiKey: need(config.RUNPOD_API_KEY),
       image: need(config.RUNPOD_POD_IMAGE),
-      networkVolumeId: need(config.RUNPOD_NETWORK_VOLUME_ID),
-      dataCenterId: need(config.RUNPOD_DATA_CENTER),
+      cloud: config.RUNPOD_CLOUD,
+      ...(config.RUNPOD_NETWORK_VOLUME_ID
+        ? { networkVolumeId: config.RUNPOD_NETWORK_VOLUME_ID }
+        : {}),
+      ...(config.RUNPOD_DATA_CENTER ? { dataCenterId: config.RUNPOD_DATA_CENTER } : {}),
     });
     return { client, gpuType: need(config.RUNPOD_GPU_TYPE), stop: () => Promise.resolve() };
   }
@@ -69,7 +72,7 @@ export async function createRuntime() {
       monthlyLimitMicros: usdToMicros(config.GPU_BUDGET_LIMIT_USD),
       sessionMaxMicros: usdToMicros(config.GPU_SESSION_MAX_USD),
       idleMs: config.GPU_IDLE_SECONDS * 1000,
-      bootTimeoutMs: 10 * 60_000,
+      bootTimeoutMs: config.GPU_BOOT_TIMEOUT_SECONDS * 1000,
       pollMs: fake ? 50 : 3000,
       safetyFactor: 1.5,
       ledgerPrefix: fake ? 'fake:' : '',

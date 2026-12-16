@@ -20,6 +20,9 @@
     "@yelio/contracts": "workspace:*",
     "@yelio/db": "workspace:*",
     "@yelio/providers": "workspace:*",
-    "@yelio/telemetry": "workspace:*"
+    "@yelio/telemetry": "workspace:*",
+    "@yelio/orchestration": "workspace:*",
+    "bullmq": "^6.7.14",
+    "ioredis": "^6.2.0"
   }
 }

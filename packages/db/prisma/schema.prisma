@@ -147,12 +147,13 @@ enum PublicationStatus {
 }
 
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  email        String     @unique
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique
   passwordHash String
   role         Role
-  createdAt    DateTime   @default(now())
+  createdAt    DateTime      @default(now())
   approvals    Approval[]
+  sessions     AuthSession[]
 }
 
 model BrandKit {
@@ -323,30 +324,31 @@ model Asset {
 }
 
 model GenerationJob {
-  id             String         @id @default(uuid()) @db.Uuid
-  idempotencyKey String         @unique
-  sceneId        String?        @db.Uuid
-  kind           GenerationKind
-  provider       ProviderId
-  status         JobStatus      @default(QUEUED)
-  workflowName   String
-  workflowHash   String
-  params         Json // includes seed
-  externalId     String? // ComfyUI prompt_id or hosted task id
-  sessionId      String?        @db.Uuid
-  attempts       Int            @default(0)
-  progress       Int            @default(0)
-  estimateMicros BigInt
-  actualMicros   BigInt?
-  errorCode      String?
-  errorMessage   String?
-  createdAt      DateTime       @default(now())
-  startedAt      DateTime?
-  finishedAt     DateTime?
-  scene          Scene?         @relation(fields: [sceneId], references: [id])
-  session        GpuSession?    @relation(fields: [sessionId], references: [id])
-  outputs        Asset[]        @relation("JobOutputs")
-  reservation    Reservation?
+  id                String         @id @default(uuid()) @db.Uuid
+  idempotencyKey    String         @unique
+  sceneId           String?        @db.Uuid
+  kind              GenerationKind
+  provider          ProviderId
+  status            JobStatus      @default(QUEUED)
+  workflowName      String
+  workflowHash      String
+  params            Json // includes seed
+  externalId        String? // ComfyUI prompt_id or hosted task id
+  sessionId         String?        @db.Uuid
+  attempts          Int            @default(0)
+  progress          Int            @default(0)
+  estimateMicros    BigInt
+  actualMicros      BigInt?
+  errorCode         String?
+  errorMessage      String?
+  cancelRequestedAt DateTime?
+  createdAt         DateTime       @default(now())
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  scene             Scene?         @relation(fields: [sceneId], references: [id])
+  session           GpuSession?    @relation(fields: [sessionId], references: [id])
+  outputs           Asset[]        @relation("JobOutputs")
+  reservation       Reservation?
 
   @@index([status, createdAt])
 }
@@ -503,4 +505,27 @@ model IdempotencyRecord {
   statusCode  Int
   response    Json
   createdAt   DateTime @default(now())
+}
+
+// Login session. Only the SHA-256 of the cookie token is stored.
+model AuthSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  tokenHash String   @unique
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// Append-only feed behind the SSE endpoint. `id` is the SSE Last-Event-ID.
+model EventLog {
+  id        BigInt   @id @default(autoincrement())
+  type      String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

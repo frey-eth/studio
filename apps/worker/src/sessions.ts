@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BudgetExceededError, monthOf, timeCostMicros } from '@yelio/budget';
 import { Prisma, type GpuSession } from '@yelio/db';
+import { addOutbox, emitEvent, JOB_NAMES, QUEUES } from '@yelio/orchestration';
 import type { PodInfo, VideoProvider } from '@yelio/providers';
 import { withSpan } from '@yelio/telemetry';
 import { COMFY_PORT, sleep, type Deps } from './settings.js';
@@ -148,10 +149,12 @@ export class SessionManager {
       }
       await sleep(this.deps.settings.pollMs);
     }
-    return this.deps.db.gpuSession.update({
+    const running = await this.deps.db.gpuSession.update({
       where: { id: session.id },
       data: { status: 'RUNNING', readyAt: this.deps.now() },
     });
+    await emitEvent(this.deps.db, 'gpu.session', { sessionId: running.id, status: 'RUNNING' });
+    return running;
   }
 
   /**
@@ -211,7 +214,21 @@ export class SessionManager {
             ? { status: 'FAILED', errorCode: 'SESSION_LOST', errorMessage: reason }
             : { status: 'QUEUED', sessionId: null, externalId: null },
         });
+        if (!exhausted) {
+          await addOutbox(tx, {
+            queue: QUEUES.gpu,
+            jobName: JOB_NAMES.generate,
+            payload: { jobId: job.id },
+            dedupeKey: `generate-${job.id}-requeue-${sessionId}`,
+          });
+        }
+        await emitEvent(tx, 'job.updated', {
+          jobId: job.id,
+          status: exhausted ? 'FAILED' : 'QUEUED',
+          progress: 0,
+        });
       }
+      await emitEvent(tx, 'gpu.session', { sessionId, status: 'CLOSED', reason });
     });
     const period = await ledger.period(
       'GPU',

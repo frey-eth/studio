@@ -197,4 +197,67 @@ describe('GPU spend guards', () => {
     h.comfy.outage = undefined;
     expect(await h.jobs.run(job.id)).toMatchObject({ status: 'SUCCEEDED', attempts: 2 });
   });
+
+  it('queues the lost job again so it cannot be stranded in QUEUED', async () => {
+    h = await createHarness();
+    h.comfy.outageAfterSubmit = '/history/';
+    h.comfy.runningPolls = 0;
+    const job = await h.jobs.create(imageInput);
+    await expect(h.jobs.run(job.id)).rejects.toThrow();
+    h.runpod.pods.clear();
+    await h.sessions.sweep();
+    const rows = await db.outboxEvent.findMany({
+      where: { dedupeKey: { startsWith: `generate-${job.id}-requeue` } },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.payload).toEqual({ jobId: job.id });
+  });
+});
+
+describe('cancellation and events', () => {
+  it('ends a job cancelled before it reached a pod, without renting one', async () => {
+    h = await createHarness();
+    const job = await h.jobs.create(imageInput);
+    await db.generationJob.update({
+      where: { id: job.id },
+      data: { cancelRequestedAt: new Date() },
+    });
+    expect(await h.jobs.run(job.id)).toMatchObject({ status: 'CANCELLED' });
+    expect(h.runpod.creates).toHaveLength(0);
+  });
+
+  it('cancels a running job on the pod, charges the time used, and releases the hold', async () => {
+    h = await createHarness();
+    h.comfy.runningPolls = 1000;
+    const job = await h.jobs.create(imageInput);
+    const running = h.jobs.run(job.id);
+    for (let i = 0; i < 200; i++) {
+      const row = await db.generationJob.findUniqueOrThrow({ where: { id: job.id } });
+      if (row.status === 'SUBMITTED' || row.status === 'RUNNING') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    h.clock.advance(60_000);
+    await db.generationJob.update({
+      where: { id: job.id },
+      data: { cancelRequestedAt: new Date() },
+    });
+    expect(await running).toMatchObject({ status: 'CANCELLED' });
+    const final = await db.generationJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(final.actualMicros).toBeGreaterThan(0n);
+    const hold = await db.reservation.findUniqueOrThrow({ where: { refKey: `job:${job.id}` } });
+    expect(hold.status).toBe('SETTLED');
+  });
+
+  it('writes a job event for each state change', async () => {
+    h = await createHarness();
+    const job = await h.jobs.create(imageInput);
+    await h.jobs.run(job.id);
+    const events = await db.eventLog.findMany({ orderBy: { id: 'asc' } });
+    const statuses = events
+      .filter((e) => e.type === 'job.updated')
+      .map((e) => (e.payload as { status: string }).status);
+    expect(statuses[0]).toBe('SUBMITTED');
+    expect(statuses.at(-1)).toBe('SUCCEEDED');
+    expect(events.some((e) => e.type === 'gpu.session')).toBe(true);
+  });
 });

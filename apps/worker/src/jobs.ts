@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
+import { createGenerationJob, emitEvent } from '@yelio/orchestration';
 import { BudgetExceededError, timeCostMicros } from '@yelio/budget';
 import { GenerationSpec, type GenerationSpecInput } from '@yelio/contracts';
 import type { GenerationJob, GpuSession, Prisma } from '@yelio/db';
 import {
   estimateSeconds,
-  loadWorkflow,
   ProviderRejectedError,
   type OutputRef,
   type VideoProvider,
@@ -17,15 +17,6 @@ import { sleep, type Deps } from './settings.js';
 const MIN_TIMEOUT_MS = 10 * 60_000;
 const MIME: Record<string, string> = { mp4: 'video/mp4', png: 'image/png', webm: 'video/webm' };
 
-/** JSON with sorted keys, so equal inputs always hash the same. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
-      : v,
-  );
-}
-
 export class JobRunner {
   constructor(
     private readonly deps: Deps,
@@ -34,26 +25,8 @@ export class JobRunner {
   ) {}
 
   /** The same input, template and take number always yield the same job. */
-  async create(input: GenerationSpecInput, take = 1, sceneId?: string): Promise<GenerationJob> {
-    const spec = GenerationSpec.parse(input);
-    const workflow = loadWorkflow(spec.kind);
-    const idempotencyKey = createHash('sha256')
-      .update(canonical({ spec, take, sceneId: sceneId ?? null, workflow: workflow.hash }))
-      .digest('hex');
-    return this.deps.db.generationJob.upsert({
-      where: { idempotencyKey },
-      update: {},
-      create: {
-        idempotencyKey,
-        kind: spec.kind,
-        provider: 'COMFYUI',
-        workflowName: workflow.name,
-        workflowHash: workflow.hash,
-        params: spec.params,
-        sceneId: sceneId ?? null,
-        estimateMicros: 0n,
-      },
-    });
+  create(input: GenerationSpecInput, take = 1, sceneId?: string): Promise<GenerationJob> {
+    return createGenerationJob(this.deps.db, input, take, sceneId);
   }
 
   /**
@@ -65,6 +38,9 @@ export class JobRunner {
       const { db, settings, log } = this.deps;
       let job = await db.generationJob.findUniqueOrThrow({ where: { id: jobId } });
       if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) return job;
+      if (job.cancelRequestedAt && job.externalId === null) {
+        return this.cancelled(job, undefined);
+      }
 
       const spec = GenerationSpec.parse({ kind: job.kind, params: job.params });
       const seconds = Math.ceil(estimateSeconds(spec) * settings.safetyFactor);
@@ -91,14 +67,17 @@ export class JobRunner {
               errorMessage: null,
             },
           });
+          await this.publish(job);
         }
       } catch (error) {
         if (!(error instanceof BudgetExceededError)) throw error;
         log.warn({ jobId, err: error }, 'job is waiting for budget');
-        return db.generationJob.update({
+        const waiting = await db.generationJob.update({
           where: { id: jobId },
           data: { status: 'WAITING_BUDGET', sessionId: null, errorMessage: error.message },
         });
+        await this.publish(waiting);
+        return waiting;
       }
 
       const provider = this.sessions.provider(session);
@@ -117,6 +96,7 @@ export class JobRunner {
         const outputs = await this.wait(provider, job, Math.max(MIN_TIMEOUT_MS, seconds * 2000));
         return await this.succeed(provider, job, session, outputs);
       } catch (error) {
+        if (error instanceof JobCancelled) return this.cancelled(job, session);
         if (error instanceof JobFailed || error instanceof ProviderRejectedError) {
           const code = error instanceof JobFailed ? error.code : 'REJECTED';
           return this.fail(job, session, code, error.message);
@@ -181,10 +161,21 @@ export class JobRunner {
           where: { id: job.id, status: { in: ['SUBMITTED', 'RUNNING'] } },
           data: { progress: percent, status: 'RUNNING' },
         })
+        .then(() =>
+          emitEvent(db, 'job.updated', { jobId: job.id, status: 'RUNNING', progress: percent }),
+        )
         .catch(() => undefined);
     });
     try {
       for (;;) {
+        const flagged = await db.generationJob.findUnique({
+          where: { id: job.id },
+          select: { cancelRequestedAt: true },
+        });
+        if (flagged?.cancelRequestedAt) {
+          await provider.cancel(externalId);
+          throw new JobCancelled();
+        }
         const status = await provider.poll(externalId);
         if (status.state === 'succeeded') {
           if (status.outputs.length === 0) throw new JobFailed('NO_OUTPUT', 'no files produced');
@@ -241,7 +232,7 @@ export class JobRunner {
         { sourceType: 'generation-job', sourceId: job.id },
         tx,
       );
-      return tx.generationJob.update({
+      const done = await tx.generationJob.update({
         where: { id: job.id },
         data: {
           status: 'SUCCEEDED',
@@ -250,6 +241,8 @@ export class JobRunner {
           finishedAt: this.deps.now(),
         },
       });
+      await this.publish(done, tx);
+      return done;
     });
   }
 
@@ -262,7 +255,7 @@ export class JobRunner {
         { sourceType: 'generation-job', sourceId: job.id },
         tx,
       );
-      return tx.generationJob.update({
+      const failed = await tx.generationJob.update({
         where: { id: job.id },
         data: {
           status: 'FAILED',
@@ -272,7 +265,42 @@ export class JobRunner {
           finishedAt: this.deps.now(),
         },
       });
+      await this.publish(failed, tx);
+      return failed;
     });
+  }
+
+  /** Ends a cancelled job. If it was on a pod, the time it used is still charged. */
+  private cancelled(job: GenerationJob, session: GpuSession | undefined) {
+    const actual = session && job.externalId ? this.cost(job, session) : 0n;
+    return this.deps.db.$transaction(async (tx) => {
+      await this.deps.ledger.settle(
+        `job:${job.id}`,
+        actual,
+        { sourceType: 'generation-job', sourceId: job.id },
+        tx,
+      );
+      const done = await tx.generationJob.update({
+        where: { id: job.id },
+        data: { status: 'CANCELLED', actualMicros: actual, finishedAt: this.deps.now() },
+      });
+      await this.publish(done, tx);
+      return done;
+    });
+  }
+
+  private publish(job: GenerationJob, tx: Prisma.TransactionClient | Deps['db'] = this.deps.db) {
+    return emitEvent(tx, 'job.updated', {
+      jobId: job.id,
+      status: job.status,
+      progress: job.progress,
+    });
+  }
+}
+
+class JobCancelled extends Error {
+  constructor() {
+    super('cancelled by request');
   }
 }
 

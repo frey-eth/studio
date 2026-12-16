@@ -8,3 +8,4 @@ allowBuilds:
   prisma: true
   esbuild: true
   protobufjs: false
+  msgpackr-extract: false

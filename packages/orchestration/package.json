@@ -1,0 +1,25 @@
+{
+  "name": "@yelio/orchestration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@yelio/contracts": "workspace:*",
+    "@yelio/db": "workspace:*",
+    "@yelio/providers": "workspace:*",
+    "bullmq": "^6.7.14",
+    "ioredis": "^6.2.0"
+  },
+  "devDependencies": {}
+}

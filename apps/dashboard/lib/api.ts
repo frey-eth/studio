@@ -40,7 +40,11 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, init);
+  const offline = 'Không kết nối được máy chủ API. Thử lại sau ít phút.';
+  const response = await fetch(`/api/v1${path}`, init).catch(() => {
+    throw new ApiError(0, offline);
+  });
+  if ([502, 503, 504].includes(response.status)) throw new ApiError(response.status, offline);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
       error?: { message?: string };

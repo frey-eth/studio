@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState, type SubmitEvent } from 'react';
-import { api, ApiError, usd } from '../../lib/api';
+import { api, usd } from '../../lib/api';
+import { Gate } from '../../lib/gate';
+import { useLiveReload, useSession } from '../../lib/session';
 
 interface Kit {
   id: string;
@@ -43,37 +45,44 @@ const value = (form: FormData, name: string) => {
 };
 
 export default function Campaigns() {
+  const { user, problem, retry } = useSession();
   const [kits, setKits] = useState<Kit[]>([]);
   const [list, setList] = useState<Summary[]>([]);
   const [selected, setSelected] = useState('');
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState('');
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (...work: (() => Promise<void>)[]) => {
     try {
-      const [k, c] = await Promise.all([
-        api<{ items: Kit[] }>('/brand-kits'),
-        api<{ items: Summary[] }>('/campaigns'),
-      ]);
-      setKits(k.items);
-      setList(c.items);
-      setDetail(selected ? await api<Detail>(`/campaigns/${selected}`) : undefined);
+      await Promise.all(work.map((w) => w()));
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) window.location.assign('/login');
-      else setError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu');
+      setError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu');
     }
+  }, []);
+  const loadKits = useCallback(
+    async () => setKits((await api<{ items: Kit[] }>('/brand-kits')).items),
+    [],
+  );
+  const loadList = useCallback(
+    async () => setList((await api<{ items: Summary[] }>('/campaigns')).items),
+    [],
+  );
+  const loadDetail = useCallback(async () => {
+    setDetail(selected ? await api<Detail>(`/campaigns/${selected}`) : undefined);
   }, [selected]);
+  const refresh = useCallback(
+    () => load(loadKits, loadList, loadDetail),
+    [load, loadKits, loadList, loadDetail],
+  );
 
+  const signedIn = user !== undefined;
   useEffect(() => {
-    void refresh();
-    const stream = new EventSource('/api/v1/events');
-    stream.addEventListener('campaign.updated', () => void refresh());
-    const timer = setInterval(() => void refresh(), 10_000);
-    return () => {
-      stream.close();
-      clearInterval(timer);
-    };
-  }, [refresh]);
+    if (signedIn) void load(loadKits, loadList);
+  }, [signedIn, load, loadKits, loadList]);
+  useEffect(() => {
+    if (signedIn) void load(loadDetail);
+  }, [signedIn, load, loadDetail]);
+  useLiveReload(signedIn, ['campaign.updated'], () => void load(loadList, loadDetail));
 
   async function act(work: () => Promise<unknown>) {
     setError('');
@@ -140,6 +149,8 @@ export default function Campaigns() {
   }
 
   const running = detail?.run?.status === 'QUEUED' || detail?.run?.status === 'RUNNING';
+
+  if (!user) return <Gate problem={problem} retry={retry} />;
 
   return (
     <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">

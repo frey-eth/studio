@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState, type SubmitEvent } from 'react';
 import {
   api,
-  ApiError,
   toKeyframe,
   usd,
   type Budget,
   type Job,
   type Session,
-  type User,
 } from '../lib/api';
+import { Gate } from '../lib/gate';
+import { useLiveReload, useSession } from '../lib/session';
 
 const STATUS: Record<string, [string, string]> = {
   QUEUED: ['Đang chờ', 'text-zinc-400'],
@@ -24,44 +24,40 @@ const STATUS: Record<string, [string, string]> = {
 const ACTIVE = ['QUEUED', 'WAITING_BUDGET', 'SUBMITTED', 'RUNNING'];
 
 export default function Home() {
-  const [user, setUser] = useState<User>();
+  const { user, problem, retry } = useSession();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [budget, setBudget] = useState<Budget>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (...work: (() => Promise<void>)[]) => {
     try {
-      const [me, list, money, gpu] = await Promise.all([
-        api<User>('/auth/me'),
-        api<{ items: Job[] }>('/jobs'),
-        api<Budget>('/budget'),
-        api<{ items: Session[] }>('/gpu/sessions'),
-      ]);
-      setUser(me);
-      setJobs(list.items);
-      setBudget(money);
-      setSessions(gpu.items);
+      await Promise.all(work.map((w) => w()));
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) window.location.assign('/login');
-      else setError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu');
+      setError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu');
     }
   }, []);
+  const loadJobs = useCallback(async () => setJobs((await api<{ items: Job[] }>('/jobs')).items), []);
+  const loadBudget = useCallback(async () => setBudget(await api<Budget>('/budget')), []);
+  const loadSessions = useCallback(
+    async () => setSessions((await api<{ items: Session[] }>('/gpu/sessions')).items),
+    [],
+  );
+  const refresh = useCallback(
+    () => load(loadJobs, loadBudget, loadSessions),
+    [load, loadJobs, loadBudget, loadSessions],
+  );
 
+  const signedIn = user !== undefined;
   useEffect(() => {
-    void refresh();
-    // Live updates from the event stream; the timer covers a dropped connection.
-    const stream = new EventSource('/api/v1/events');
-    const onChange = () => void refresh();
-    stream.addEventListener('job.updated', onChange);
-    stream.addEventListener('gpu.session', onChange);
-    const timer = setInterval(onChange, 15_000);
-    return () => {
-      stream.close();
-      clearInterval(timer);
-    };
-  }, [refresh]);
+    if (signedIn) void refresh();
+  }, [signedIn, refresh]);
+  useLiveReload(signedIn, ['job.updated', 'gpu.session'], (event) => {
+    if (event === 'job.updated') void load(loadJobs, loadBudget);
+    else if (event === 'gpu.session') void load(loadSessions, loadBudget);
+    else void refresh();
+  });
 
   async function act(work: () => Promise<unknown>) {
     setError('');
@@ -109,7 +105,7 @@ export default function Home() {
     setBusy(false);
   }
 
-  if (!user) return <main className="p-8 text-zinc-400">{error || 'Đang tải…'}</main>;
+  if (!user) return <Gate problem={problem} retry={retry} />;
 
   const canEdit = user.role !== 'APPROVER';
   const live = sessions.find((s) => s.status !== 'CLOSED');

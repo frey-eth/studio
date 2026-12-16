@@ -30,6 +30,8 @@ export default function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Progress or failure of the create form, shown next to its button. */
+  const [note, setNote] = useState('');
 
   const load = useCallback(async (...work: (() => Promise<void>)[]) => {
     try {
@@ -76,14 +78,19 @@ export default function Home() {
     const file = data.get('image');
     const prompt = data.get('prompt');
     if (!(file instanceof File) || typeof prompt !== 'string') return;
-    if (!window.confirm('Lệnh này thuê GPU thật và tốn tiền. Tiếp tục?')) return;
     setBusy(true);
-    await act(async () => {
+    try {
+      setNote('1/3 Đang xử lý ảnh…');
+      const image = await toKeyframe(file).catch(() => {
+        throw new Error('Không đọc được ảnh này. Hãy dùng file JPG hoặc PNG (ảnh HEIC không được).');
+      });
+      setNote('2/3 Đang tải ảnh lên…');
       const { key } = await api<{ key: string }>('/assets/uploads', {
         method: 'POST',
         headers: { 'content-type': 'image/png' },
-        body: await toKeyframe(file),
+        body: image,
       });
+      setNote('3/3 Đang tạo job…');
       await api('/jobs', {
         method: 'POST',
         headers: {
@@ -101,8 +108,12 @@ export default function Home() {
         }),
       });
       form.reset();
-    });
+      setNote('Đã gửi. Theo dõi ở thẻ bên dưới.');
+    } catch (cause) {
+      setNote(`Lỗi: ${cause instanceof Error ? cause.message : 'không gửi được'}`);
+    }
     setBusy(false);
+    await refresh();
   }
 
   if (!user) return <Gate problem={problem} retry={retry} />;
@@ -200,6 +211,15 @@ export default function Home() {
               {busy ? 'Đang gửi…' : 'Tạo video'}
             </button>
           </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="paid" required />
+            Tôi đồng ý thuê GPU thật (tốn tiền)
+          </label>
+          {note && (
+            <p className={`text-sm ${note.startsWith('Lỗi') ? 'text-red-400' : 'text-amber-300'}`}>
+              {note}
+            </p>
+          )}
           <p className="text-xs text-zinc-500">
             Ảnh được cắt giữa về 704×1280. GPU khởi động mất khoảng 6 phút ở job đầu tiên.
           </p>

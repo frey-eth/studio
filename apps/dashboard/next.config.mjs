@@ -3,8 +3,10 @@ const api = process.env.API_URL ?? 'http://127.0.0.1:8080';
 
 export default {
   agentRules: false,
-  output: 'standalone',
-  outputFileTracingRoot: new URL('../..', import.meta.url).pathname,
+  // Vercel builds its own output; the container image needs the standalone server.
+  ...(process.env.VERCEL
+    ? {}
+    : { output: 'standalone', outputFileTracingRoot: new URL('../..', import.meta.url).pathname }),
   // Compression would buffer the server-sent event stream.
   compress: false,
   async rewrites() {

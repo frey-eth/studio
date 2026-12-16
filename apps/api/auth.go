@@ -55,6 +55,10 @@ func (l *loginLimiter) blocked(key string) bool {
 func (l *loginLimiter) record(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// The API is reachable from the internet: made-up addresses must not grow this for ever.
+	if len(l.failures) > 10_000 {
+		l.failures = map[string][]time.Time{}
+	}
 	l.failures[key] = append(l.failures[key], time.Now())
 }
 

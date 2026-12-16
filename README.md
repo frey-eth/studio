@@ -73,3 +73,14 @@ Only `127.0.0.1:3010` is published. Open it through a tunnel:
 
 Each database has its own budget ledger: two installations on one RunPod account do not share
 a spending limit, so split the cap between them.
+
+### Public access
+
+The dashboard runs on Vercel (`vercel deploy --prod` in `apps/dashboard`, with `API_URL` set to the
+public API address) and forwards `/api` to the VPS. The API is published by the `tunnel`
+service (`--profile public`), which reads `deploy/tunnel/config.yml` and the credentials file
+written by `cloudflared tunnel create`. Set `WEB_ORIGIN` to the Vercel address and
+`COOKIE_SECURE=true`.
+
+For Claude on your own subscription set `LLM_BACKEND=claude-code` and
+`CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Runs use your plan limits.

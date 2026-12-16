@@ -82,6 +82,18 @@ services:
     ports: ['127.0.0.1:3010:3010']
     depends_on: [api]
 
+  # Publishes only the API through a Cloudflare tunnel: add `--profile public`.
+  # deploy/tunnel/ holds config.yml and the tunnel credentials (git-ignored).
+  tunnel:
+    image: cloudflare/cloudflared:2026.3.0
+    profiles: [public]
+    restart: unless-stopped
+    logging: *logging
+    user: '1000'
+    command: [tunnel, --no-autoupdate, --config, /etc/cloudflared/config.yml, run]
+    volumes: ['./tunnel:/etc/cloudflared:ro']
+    depends_on: [api]
+
 volumes:
   pgdata:
   redisdata:

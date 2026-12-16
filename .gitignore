@@ -11,5 +11,4 @@ dist
 next-env.d.ts
 *.tsbuildinfo
 deploy/*.env
-deploy/tunnel/
 .vercel

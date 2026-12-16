@@ -9,4 +9,3 @@
 .env.*
 **/.env
 deploy/*.env
-deploy/tunnel

@@ -46,6 +46,9 @@ services:
 
   api:
     build: { context: .., dockerfile: deploy/api.Dockerfile }
+    networks:
+      default:
+        aliases: [yelio-api]
     restart: unless-stopped
     logging: *logging
     environment:
@@ -82,17 +85,25 @@ services:
     ports: ['127.0.0.1:3010:3010']
     depends_on: [api]
 
-  # Publishes only the API through a Cloudflare tunnel: add `--profile public`.
-  # deploy/tunnel/ holds config.yml and the tunnel credentials (git-ignored).
-  tunnel:
-    image: cloudflare/cloudflared:2026.3.0
+  # Publishes only the API through a Cloudflare tunnel that already runs on the server:
+  # add `--profile public`. This relay is the one container on the tunnel's network, so the
+  # two projects' service names (both have "api" and "postgres") never mix.
+  edge:
+    image: alpine/socat:1.8.0.3
     profiles: [public]
     restart: unless-stopped
     logging: *logging
-    user: '1000'
-    command: [tunnel, --no-autoupdate, --config, /etc/cloudflared/config.yml, run]
-    volumes: ['./tunnel:/etc/cloudflared:ro']
+    command: ['TCP-LISTEN:8080,fork,reuseaddr', 'TCP:yelio-api:8080']
+    networks:
+      default:
+      tunnel:
+        aliases: [studio-api]
     depends_on: [api]
+
+networks:
+  tunnel:
+    external: true
+    name: ${TUNNEL_NETWORK:-rent-companions_default}
 
 volumes:
   pgdata:

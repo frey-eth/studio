@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, type SubmitEvent } from 'react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { api } from '../../lib/api';
 
 export default function Login() {
@@ -27,21 +30,23 @@ export default function Login() {
 
   return (
     <main className="flex min-h-screen items-center justify-center p-4">
-      <form onSubmit={(e) => void submit(e)} className="card w-full max-w-sm space-y-3">
-        <h1 className="text-lg font-semibold">Yelio Video Factory</h1>
-        <input className="field" name="email" type="email" placeholder="Email" required />
-        <input
-          className="field"
-          name="password"
-          type="password"
-          placeholder="Mật khẩu"
-          required
-        />
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        <button className="btn w-full" disabled={busy}>
-          Đăng nhập
-        </button>
-      </form>
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>
+            <span className="text-primary">●</span> Yelio Studio
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={(e) => void submit(e)} className="space-y-3">
+            <Input name="email" type="email" placeholder="Email" required />
+            <Input name="password" type="password" placeholder="Mật khẩu" required />
+            {error && <p className="text-destructive text-sm">{error}</p>}
+            <Button className="w-full" disabled={busy}>
+              Đăng nhập
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </main>
   );
 }

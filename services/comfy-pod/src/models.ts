@@ -120,13 +120,13 @@ export async function ensureModel(
   return 'downloaded';
 }
 
+/** Downloads run together: boot time is billed. */
 export async function ensureModels(
   manifest: Manifest,
   options: EnsureOptions,
 ): Promise<Record<string, ModelOutcome>> {
-  const outcomes: Record<string, ModelOutcome> = {};
-  for (const model of manifest.models) {
-    outcomes[model.name] = await ensureModel(model, options);
-  }
-  return outcomes;
+  const results = await Promise.all(
+    manifest.models.map(async (model) => [model.name, await ensureModel(model, options)] as const),
+  );
+  return Object.fromEntries(results);
 }

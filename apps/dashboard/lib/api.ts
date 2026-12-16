@@ -25,6 +25,10 @@ export interface Session {
   hourlyRateMicros: string;
   stopAt: string;
 }
+export interface GpuType {
+  id: string;
+  approxHourlyUsd?: number;
+}
 export interface User {
   email: string;
   role: string;
@@ -80,4 +84,34 @@ export async function toKeyframe(file: File): Promise<Blob> {
       'image/png',
     ),
   );
+}
+
+export const send = <T = { id: string }>(method: string, path: string, body?: unknown) =>
+  api<T>(path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+export const field = (form: FormData, name: string) => {
+  const v = form.get(name);
+  return typeof v === 'string' ? v : '';
+};
+
+export const assetUrl = (id: string) => `/api/v1/assets/${id}/content`;
+
+/** Crops the picture, uploads it and returns its storage key. */
+export async function uploadImage(file: File): Promise<string> {
+  const image = await toKeyframe(file).catch(() => {
+    throw new ApiError(
+      0,
+      'Không đọc được ảnh này. Hãy dùng file JPG hoặc PNG (ảnh HEIC không được).',
+    );
+  });
+  const { key } = await api<{ key: string }>('/assets/uploads', {
+    method: 'POST',
+    headers: { 'content-type': 'image/png' },
+    body: image,
+  });
+  return key;
 }

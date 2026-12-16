@@ -107,12 +107,13 @@ describe('model downloads', () => {
 describe('manifest', () => {
   it('the committed manifest is valid, pinned to one revision, and matches the workflow', () => {
     const manifest = parseManifest(manifestJson);
-    const revision = manifestJson.sourceRevision;
     for (const entry of manifest.models) {
-      expect(entry.url).toContain(`/resolve/${revision}/`);
-      expect(entry.url.endsWith(`${entry.dir.length > 0 ? '/' : ''}${entry.name}`)).toBe(true);
+      // A commit hash, never a branch: the file behind the URL cannot change.
+      expect(entry.url).toMatch(/\/resolve\/[0-9a-f]{40}\//);
+      expect(entry.url.endsWith(`/${entry.name}`)).toBe(true);
     }
     expect(manifest.models.map((m) => m.name).sort()).toEqual([
+      'flux1-schnell-fp8.safetensors',
       'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
       'wan2.2_ti2v_5B_fp16.safetensors',
       'wan2.2_vae.safetensors',

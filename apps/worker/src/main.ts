@@ -5,7 +5,13 @@ import { startService } from './service.js';
 const runtime = await createRuntime();
 const redis = createRedis(runtime.config.REDIS_URL);
 const service = await startService(
-  { deps: runtime.deps, sessions: runtime.sessions, jobs: runtime.jobs, agents: runtime.agents },
+  {
+    deps: runtime.deps,
+    sessions: runtime.sessions,
+    jobs: runtime.jobs,
+    agents: runtime.agents,
+    renderer: runtime.renderer,
+  },
   redis,
 );
 runtime.deps.log.info({ backend: runtime.config.GPU_BACKEND }, 'worker service started');

@@ -11,6 +11,7 @@ import { Worker } from 'bullmq';
 import type { ConceptAgents } from './agents.js';
 import type { Redis } from 'ioredis';
 import type { JobRunner } from './jobs.js';
+import type { Renderer } from './render.js';
 import type { SessionManager } from './sessions.js';
 import type { Deps } from './settings.js';
 
@@ -26,6 +27,7 @@ export interface ServiceParts {
   sessions: SessionManager;
   jobs: JobRunner;
   agents?: ConceptAgents;
+  renderer?: Renderer;
 }
 
 export class Orchestrator {
@@ -34,7 +36,8 @@ export class Orchestrator {
   /** Runs one queued generation job. Throws on infrastructure errors so BullMQ retries. */
   async generate(jobId: string): Promise<void> {
     const { db, log, now } = this.parts.deps;
-    if (!(await db.generationJob.findUnique({ where: { id: jobId }, select: { id: true } }))) return;
+    if (!(await db.generationJob.findUnique({ where: { id: jobId }, select: { id: true } })))
+      return;
     try {
       await this.parts.jobs.run(jobId);
     } catch (error) {
@@ -134,6 +137,8 @@ export async function startService(parts: ServiceParts, redis: Redis) {
     async (job) => {
       if (job.name === JOB_NAMES.stopSession) {
         await orchestrator.stopSession((job.data as { sessionId: string }).sessionId);
+      } else if (job.name === JOB_NAMES.render) {
+        await parts.renderer?.run((job.data as { renderId: string }).renderId);
       } else {
         await orchestrator.maintain();
       }

@@ -50,9 +50,10 @@ export class JobRunner {
         const current = await this.sessions.active();
         const resuming = job.externalId !== null && current?.id === job.sessionId;
         // A resumed job is already on the pod; it must not force a new one.
-        session = await this.sessions.ensure(resuming ? 0 : seconds * 1000);
+        const wanted = job.gpuType ?? undefined;
+        session = await this.sessions.ensure(resuming ? 0 : seconds * 1000, wanted);
         if (!(resuming && session.id === job.sessionId)) {
-          session = await this.reserve(session, job.id, seconds);
+          session = await this.reserve(session, job.id, seconds, wanted);
           job = await db.generationJob.update({
             where: { id: job.id },
             data: {
@@ -109,7 +110,7 @@ export class JobRunner {
   }
 
   /** Reserves allowance, starting one fresh session if the current one is used up. */
-  private async reserve(session: GpuSession, jobId: string, seconds: number) {
+  private async reserve(session: GpuSession, jobId: string, seconds: number, wanted?: string) {
     const amount = (s: GpuSession) => timeCostMicros(s.hourlyRateMicros, seconds * 1000);
     try {
       await this.deps.ledger.reserveInSession(session.id, jobId, amount(session));
@@ -117,7 +118,7 @@ export class JobRunner {
     } catch (error) {
       if (!(error instanceof BudgetExceededError)) throw error;
       await this.sessions.close(session.id, 'allowance used up');
-      const fresh = await this.sessions.ensure(seconds * 1000);
+      const fresh = await this.sessions.ensure(seconds * 1000, wanted);
       await this.deps.ledger.reserveInSession(fresh.id, jobId, amount(fresh));
       return fresh;
     }
@@ -232,6 +233,7 @@ export class JobRunner {
         { sourceType: 'generation-job', sourceId: job.id },
         tx,
       );
+      if (job.sceneId) await useTake(tx, job.sceneId, job.id);
       const done = await tx.generationJob.update({
         where: { id: job.id },
         data: {
@@ -296,6 +298,19 @@ export class JobRunner {
       progress: job.progress,
     });
   }
+}
+
+/** The newest take wins. A new keyframe makes the scene's old clip stale. */
+async function useTake(tx: Prisma.TransactionClient, sceneId: string, jobId: string) {
+  const asset = await tx.asset.findFirst({ where: { jobId }, orderBy: { createdAt: 'asc' } });
+  if (!asset) return;
+  await tx.scene.update({
+    where: { id: sceneId },
+    data:
+      asset.kind === 'KEYFRAME'
+        ? { keyframeAssetId: asset.id, selectedAssetId: null }
+        : { selectedAssetId: asset.id },
+  });
 }
 
 class JobCancelled extends Error {

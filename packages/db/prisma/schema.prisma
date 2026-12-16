@@ -329,6 +329,7 @@ model GenerationJob {
   sceneId           String?        @db.Uuid
   kind              GenerationKind
   provider          ProviderId
+  gpuType           String? // chosen by the user; null means any configured type
   status            JobStatus      @default(QUEUED)
   workflowName      String
   workflowHash      String

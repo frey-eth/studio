@@ -86,14 +86,38 @@ func addOutbox(ctx context.Context, tx pgx.Tx, queue, name, dedupeKey string, pa
 	return err
 }
 
+// insertJob writes a queued job and its queue message inside the caller's transaction.
+func (s *Server) insertJob(ctx context.Context, tx pgx.Tx, kind string, params GenerationParams, key string, scene, gpu *string) (string, error) {
+	name := workflowFiles[kind]
+	workflow, err := os.ReadFile(filepath.Join(s.cfg.WorkflowsDir, name+".json"))
+	if err != nil {
+		return "", err
+	}
+	wfHash := sha256.Sum256(workflow)
+	stored, err := json.Marshal(params)
+	if err != nil {
+		return "", err
+	}
+	id := uuid.NewString()
+	keyHash := sha256.Sum256([]byte(key))
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO "GenerationJob" ("id", "idempotencyKey", "kind", "provider", "workflowName", "workflowHash", "params", "estimateMicros", "sceneId", "gpuType")
+		 VALUES ($1, $2, $3::text::"GenerationKind", 'COMFYUI', $4, $5, $6, 0, $7, $8)`,
+		id, "api-"+hex.EncodeToString(keyHash[:]), kind, name, hex.EncodeToString(wfHash[:]), stored, scene, gpu); err != nil {
+		return "", err
+	}
+	return id, addOutbox(ctx, tx, "gpu", "generate", "generate-"+id, map[string]string{"jobId": id})
+}
+
 func (s *Server) createJob(w http.ResponseWriter, r *http.Request, u User) error {
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) < 8 || len(key) > 128 {
 		return invalid("Idempotency-Key header (8 to 128 characters) is required")
 	}
 	var body struct {
-		Kind   string          `json:"kind"`
-		Params json.RawMessage `json:"params"`
+		Kind    string          `json:"kind"`
+		Params  json.RawMessage `json:"params"`
+		GPUType string          `json:"gpuType"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		return err
@@ -118,17 +142,15 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request, u User) error
 			return invalid("inputImageKey does not name an uploaded image")
 		}
 	}
-	name := workflowFiles[body.Kind]
-	workflow, err := os.ReadFile(filepath.Join(s.cfg.WorkflowsDir, name+".json"))
-	if err != nil {
-		return err
-	}
-	wfHash := sha256.Sum256(workflow)
 	stored, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	reqHash := sha256.Sum256(append([]byte(body.Kind+"\n"), stored...))
+	gpu, err := s.gpuChoice(body.GPUType)
+	if err != nil {
+		return err
+	}
+	reqHash := sha256.Sum256(append([]byte(body.Kind+"\n"+body.GPUType+"\n"), stored...))
 	requestHash := hex.EncodeToString(reqHash[:])
 	recordKey := "job:" + u.ID + ":" + key
 
@@ -156,15 +178,8 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request, u User) error
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	id := uuid.NewString()
-	keyHash := sha256.Sum256([]byte(recordKey))
-	if _, err := tx.Exec(r.Context(),
-		`INSERT INTO "GenerationJob" ("id", "idempotencyKey", "kind", "provider", "workflowName", "workflowHash", "params", "estimateMicros")
-		 VALUES ($1, $2, $3::text::"GenerationKind", 'COMFYUI', $4, $5, $6, 0)`,
-		id, "api-"+hex.EncodeToString(keyHash[:]), body.Kind, name, hex.EncodeToString(wfHash[:]), stored); err != nil {
-		return err
-	}
-	if err := addOutbox(r.Context(), tx, "gpu", "generate", "generate-"+id, map[string]string{"jobId": id}); err != nil {
+	id, err := s.insertJob(r.Context(), tx, body.Kind, params, recordKey, nil, gpu)
+	if err != nil {
 		return err
 	}
 	response, _ := json.Marshal(map[string]string{"operationId": id, "status": "QUEUED"})

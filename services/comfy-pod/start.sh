@@ -16,7 +16,7 @@ export COMFY_MODELS_DIR="$MODELS_ROOT"
 node /opt/yelio/dist/models-main.js
 
 # 2. Point ComfyUI's model folders at the volume.
-for dir in diffusion_models text_encoders vae; do
+for dir in diffusion_models text_encoders vae checkpoints; do
   mkdir -p "$MODELS_ROOT/$dir"
   rm -rf "${COMFY_DIR:?}/models/$dir"
   ln -s "$MODELS_ROOT/$dir" "$COMFY_DIR/models/$dir"

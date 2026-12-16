@@ -1,17 +1,66 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
-body {
-  @apply bg-zinc-950 text-zinc-100 antialiased;
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
-.card {
-  @apply rounded-xl border border-zinc-800 bg-zinc-900 p-5;
+
+:root {
+  --radius: 0.75rem;
+  --background: oklch(0.145 0.005 285);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.19 0.006 285);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.78 0.16 62);
+  --primary-foreground: oklch(0.2 0.02 62);
+  --secondary: oklch(0.27 0.006 285);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.27 0.006 285);
+  --muted-foreground: oklch(0.71 0.01 286);
+  --accent: oklch(0.3 0.008 285);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.65 0.21 25);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.78 0.16 62);
 }
-.btn {
-  @apply rounded-lg bg-amber-400 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-amber-300 disabled:opacity-40;
-}
-.btn-ghost {
-  @apply rounded-lg border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-800 disabled:opacity-40;
-}
-.field {
-  @apply w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-amber-400;
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    background-image: radial-gradient(
+      60rem 28rem at 50% -10rem,
+      oklch(0.78 0.16 62 / 0.1),
+      transparent
+    );
+    background-repeat: no-repeat;
+  }
 }

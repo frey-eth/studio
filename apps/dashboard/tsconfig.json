@@ -22,11 +22,18 @@
       {
         "name": "next"
       }
-    ]
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
   },
   "include": [
     "next-env.d.ts",
     "app",
+    "components",
     "lib",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"

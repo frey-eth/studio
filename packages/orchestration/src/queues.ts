@@ -13,6 +13,7 @@ export const JOB_NAMES = {
   generate: 'generate',
   concepts: 'concepts',
   stopSession: 'stop-session',
+  render: 'render',
   watchdog: 'watchdog',
   pruneEvents: 'prune-events',
 } as const;

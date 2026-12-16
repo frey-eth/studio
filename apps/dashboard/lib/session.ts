@@ -25,6 +25,10 @@ export function useSession() {
   return { user, problem, retry: () => void check() };
 }
 
+// One event stream per tab, shared by every component that listens.
+let stream: EventSource | undefined;
+let listeners = 0;
+
 /**
  * Reloads when the server announces one of `events`. Polls only while the event
  * stream is down, and never for a hidden tab.
@@ -36,14 +40,21 @@ export function useLiveReload(enabled: boolean, events: string[], reload: (event
 
   useEffect(() => {
     if (!enabled) return;
-    const stream = new EventSource('/api/v1/events');
-    for (const name of names.split(',')) stream.addEventListener(name, () => latest.current(name));
+    const source = (stream ??= new EventSource('/api/v1/events'));
+    listeners += 1;
+    const handle = (event: Event) => latest.current(event.type);
+    for (const name of names.split(',')) source.addEventListener(name, handle);
     const timer = setInterval(() => {
-      if (stream.readyState !== EventSource.OPEN && !document.hidden) latest.current('poll');
+      if (source.readyState !== EventSource.OPEN && !document.hidden) latest.current('poll');
     }, 15_000);
     return () => {
-      stream.close();
+      for (const name of names.split(',')) source.removeEventListener(name, handle);
       clearInterval(timer);
+      listeners -= 1;
+      if (listeners === 0) {
+        source.close();
+        stream = undefined;
+      }
     };
   }, [enabled, names]);
 }

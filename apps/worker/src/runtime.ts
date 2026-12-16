@@ -7,6 +7,7 @@ import { createLogger, initTelemetry } from '@yelio/telemetry';
 import { ConceptAgents } from './agents.js';
 import { JobRunner } from './jobs.js';
 import { ClaudeCodeLlm, ClaudeLlm, fakeLlm } from './llm.js';
+import { Renderer } from './render.js';
 import { SessionManager } from './sessions.js';
 import type { Deps } from './settings.js';
 
@@ -120,6 +121,7 @@ export async function createRuntime() {
     sessions,
     agents,
     jobs: new JobRunner(deps, sessions, storage),
+    renderer: new Renderer(deps, storage),
     async close() {
       await cloud.stop();
       await db.$disconnect();

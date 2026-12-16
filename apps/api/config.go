@@ -20,6 +20,7 @@ type Config struct {
 	GPULimitUSD    float64
 	LedgerPrefix   string
 	Checkpoint     string
+	GPUTypes       []string
 }
 
 func env(name, fallback string) string {
@@ -56,6 +57,15 @@ func loadConfig() (Config, error) {
 	// Matches the worker: fake spend is booked under its own months.
 	if env("GPU_BACKEND", "fake") == "fake" {
 		c.LedgerPrefix = "fake:"
+	}
+	types := env("RUNPOD_GPU_TYPE", "")
+	if env("GPU_BACKEND", "fake") == "fake" {
+		types = "RTX 4090"
+	}
+	for _, t := range strings.Split(types, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			c.GPUTypes = append(c.GPUTypes, t)
+		}
 	}
 	return c, nil
 }

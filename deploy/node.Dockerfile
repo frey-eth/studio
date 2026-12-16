@@ -12,6 +12,8 @@ COPY services services
 RUN pnpm install --frozen-lockfile
 
 FROM source AS worker
+# The final cut and its quality check; the fonts draw Vietnamese subtitles.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core && rm -rf /var/lib/apt/lists/*
 # Used when LLM_BACKEND=claude-code.
 RUN npm install -g @anthropic-ai/claude-code@2.1.332
 RUN pnpm turbo run build --filter=@yelio/worker...

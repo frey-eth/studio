@@ -58,6 +58,7 @@ services:
       GPU_BACKEND: runpod
       GPU_BUDGET_LIMIT_USD: ${GPU_BUDGET_LIMIT_USD:?}
       KEYFRAME_CHECKPOINT: ${KEYFRAME_CHECKPOINT:-flux1-schnell-fp8.safetensors}
+      RUNPOD_GPU_TYPE: ${RUNPOD_GPU_TYPE:?}
     volumes: [storage:/data/storage]
     depends_on:
       migrate: { condition: service_completed_successfully }

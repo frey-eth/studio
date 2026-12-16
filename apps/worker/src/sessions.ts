@@ -45,14 +45,17 @@ export class SessionManager {
     return this.deps.db.gpuSession.findUnique({ where: { activeSlot: 1 } });
   }
 
-  /** Returns a running session with at least `neededMs` left before its deadline. */
-  async ensure(neededMs: number): Promise<GpuSession> {
+  /**
+   * Returns a running session with at least `neededMs` left before its deadline.
+   * `wanted` pins the GPU type: a pod of another type is replaced.
+   */
+  async ensure(neededMs: number, wanted?: string): Promise<GpuSession> {
     const current = await this.active();
-    if (!current) return this.open(neededMs);
+    if (!current) return this.open(neededMs, wanted);
 
     if (current.status === 'STARTING' && current.podId) {
       await this.waitUntilReady(current);
-      return this.ensure(neededMs);
+      return this.ensure(neededMs, wanted);
     }
     if (current.status !== 'RUNNING') {
       throw new SessionBusyError(`GPU session ${current.id} is ${current.status}`);
@@ -60,15 +63,17 @@ export class SessionManager {
     const pods = await this.deps.cloud.listPods();
     const alive = pods.some((p) => p.id === current.podId && !DEAD_POD.has(p.status));
     const remaining = current.stopAt.getTime() - this.deps.now().getTime();
-    if (alive && remaining >= neededMs) return current;
+    const suitable = !wanted || current.gpuType === wanted;
+    if (alive && suitable && remaining >= neededMs) return current;
 
-    await this.close(current.id, alive ? 'deadline too near' : 'pod disappeared');
-    return this.open(neededMs);
+    const reason = !alive ? 'pod disappeared' : suitable ? 'deadline too near' : 'other GPU chosen';
+    await this.close(current.id, reason);
+    return this.open(neededMs, wanted);
   }
 
   /** `gpuType` may list several types, best first: cloud stock runs out. */
-  private async open(neededMs: number): Promise<GpuSession> {
-    const types = this.deps.settings.gpuType
+  private async open(neededMs: number, wanted?: string): Promise<GpuSession> {
+    const types = (wanted ?? this.deps.settings.gpuType)
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);

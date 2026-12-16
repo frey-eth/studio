@@ -9,6 +9,9 @@ export default {
     : { output: 'standalone', outputFileTracingRoot: new URL('../..', import.meta.url).pathname }),
   // Compression would buffer the server-sent event stream.
   compress: false,
+  async redirects() {
+    return [{ source: '/campaigns', destination: '/', permanent: false }];
+  },
   // On Vercel app/api/[...path]/route.ts forwards instead.
   async rewrites() {
     if (process.env.VERCEL) return [];

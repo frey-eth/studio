@@ -146,10 +146,21 @@ func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request, _ User) err
 		'run', (SELECT json_build_object('status', a."status", 'error', a."error") FROM "AgentRun" a
 			WHERE a."campaignId" = c."id" AND a."agent" IN ('CREATIVE_DIRECTOR','STORYBOARD_ARTIST') ORDER BY a."createdAt" DESC LIMIT 1),
 		'scenes', COALESCE((SELECT json_agg(json_build_object('id', n."id", 'position', n."position", 'keyframePrompt', n."keyframePrompt",
-				'motionPrompt', n."motionPrompt", 'voiceLine', n."voiceLine", 'durationMs', n."durationMs") ORDER BY n."position")
+				'motionPrompt', n."motionPrompt", 'voiceLine', n."voiceLine", 'durationMs', n."durationMs",
+				'imageId', n."keyframeAssetId", 'videoId', n."selectedAssetId",
+				'imageJob', (SELECT json_build_object('id', j."id", 'status', j."status", 'progress', j."progress", 'error', j."errorMessage")
+					FROM "GenerationJob" j WHERE j."sceneId" = n."id" AND j."kind" = 'TEXT_TO_IMAGE' ORDER BY j."createdAt" DESC LIMIT 1),
+				'videoJob', (SELECT json_build_object('id', j."id", 'status', j."status", 'progress', j."progress", 'error', j."errorMessage")
+					FROM "GenerationJob" j WHERE j."sceneId" = n."id" AND j."kind" = 'IMAGE_TO_VIDEO' ORDER BY j."createdAt" DESC LIMIT 1)
+			) ORDER BY n."position")
 			FROM "Scene" n WHERE n."storyboardId" = (SELECT b."id" FROM "Storyboard" b
 				JOIN "Script" sc ON sc."id" = b."scriptId" JOIN "Concept" k ON k."id" = sc."conceptId"
 				WHERE k."campaignId" = c."id" AND k."status" = 'SELECTED' ORDER BY b."createdAt" DESC LIMIT 1)), '[]'),
+		'render', (SELECT json_build_object('id', r."id", 'status', r."status", 'version', r."version", 'outputId', r."outputAssetId",
+				'storyboardId', r."storyboardId", 'assetIds', (SELECT json_agg(x->>'assetId') FROM json_array_elements(r."spec"::json->'scenes') x),
+				'error', r."spec"->>'error',
+				'qa', (SELECT json_build_object('verdict', q."verdict", 'checks', q."checks") FROM "QaReport" q WHERE q."renderId" = r."id" ORDER BY q."createdAt" DESC LIMIT 1))
+			FROM "Render" r WHERE r."campaignId" = c."id" ORDER BY r."createdAt" DESC LIMIT 1),
 		'costMicros', (SELECT COALESCE(SUM("amountMicros"), 0)::text FROM "CostEntry" WHERE "campaignId" = c."id"))
 		FROM "Campaign" c WHERE c."id" = $1`, id).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -252,8 +263,8 @@ func (s *Server) updateScene(w http.ResponseWriter, r *http.Request, _ User) err
 	if err := decode(w, r, &b); err != nil {
 		return err
 	}
-	if !text(b.KeyframePrompt, 1, 4000) || !text(b.MotionPrompt, 1, 4000) || len([]rune(b.VoiceLine)) > 1000 ||
-		b.DurationMs < 1000 || b.DurationMs > 5000 {
+	scene := sceneInput{b.KeyframePrompt, b.MotionPrompt, b.VoiceLine, b.DurationMs}
+	if !scene.valid() {
 		return invalid("prompts are required and a scene lasts 1 to 5 seconds")
 	}
 	var banned []string
@@ -267,16 +278,10 @@ func (s *Server) updateScene(w http.ResponseWriter, r *http.Request, _ User) err
 	if err != nil {
 		return err
 	}
-	all := strings.ToLower(b.KeyframePrompt + "\n" + b.MotionPrompt + "\n" + b.VoiceLine)
-	for _, phrase := range append(banned, alwaysBanned...) {
-		if phrase != "" && strings.Contains(all, strings.ToLower(phrase)) {
-			return fail(422, "BRAND_VIOLATION", "banned phrase: "+phrase)
-		}
+	if err := checkBrand(banned, scene); err != nil {
+		return err
 	}
-	var voice *string
-	if strings.TrimSpace(b.VoiceLine) != "" {
-		voice = &b.VoiceLine
-	}
+	voice := optional(b.VoiceLine)
 	if _, err := s.db.Exec(r.Context(),
 		`UPDATE "Scene" SET "keyframePrompt" = $2, "motionPrompt" = $3, "voiceLine" = $4, "durationMs" = $5 WHERE "id" = $1`,
 		id, b.KeyframePrompt, b.MotionPrompt, voice, b.DurationMs); err != nil {

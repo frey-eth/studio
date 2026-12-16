@@ -48,6 +48,7 @@ func setup(t *testing.T) (*Server, func(role string) *client, string) {
 	cfg := Config{
 		DatabaseURL: testURL, StorageDir: t.TempDir(), WorkflowsDir: "../../packages/providers/workflows",
 		AllowedOrigins: map[string]bool{"http://web": true}, GPULimitUSD: 47, LedgerPrefix: "fake:", Checkpoint: "c.safetensors",
+		GPUTypes: []string{"RTX 4090", "L40"},
 	}
 	s, err := newServer(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -307,5 +308,63 @@ func TestCampaignFlow(t *testing.T) {
 	scenes := editor.json("GET", "/api/v1/campaigns/"+id, nil, nil, 200)["scenes"].([]any)
 	if scenes[0].(map[string]any)["keyframePrompt"] != "new" {
 		t.Fatal(scenes)
+	}
+}
+
+func TestProductionLine(t *testing.T) {
+	s, login, _ := setup(t)
+	c := login("EDITOR")
+	ctx := context.Background()
+	kit, campaign := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	if _, err := s.db.Exec(ctx, `INSERT INTO "BrandKit" ("id","name","version","language","voiceGuide","bannedPhrases","palette")
+		VALUES ($1,'Yelio',1,'vi','x','{}','{}')`, kit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO "Campaign" ("id","brandKitId","name","objective","brief","updatedAt")
+		VALUES ($1,$2,'Dinner','BRAND_AWARENESS','{}',now())`, campaign, kit); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/campaigns/" + campaign
+	scene := map[string]any{"keyframePrompt": "friends at dinner", "motionPrompt": "push in", "voiceLine": "Cùng ăn tối", "durationMs": 2000}
+	c.json("POST", base+"/storyboard", map[string]any{"scenes": []any{map[string]any{"keyframePrompt": "a dating night", "motionPrompt": "x", "durationMs": 2000}}}, nil, 422)
+	c.json("POST", base+"/storyboard", map[string]any{"scenes": []any{scene}}, nil, 201)
+	first := func() map[string]any {
+		return c.json("GET", base, nil, nil, 200)["scenes"].([]any)[0].(map[string]any)
+	}
+	path := "/api/v1/scenes/" + first()["id"].(string)
+	c.json("POST", path+"/video", map[string]any{}, nil, 409)
+	c.json("POST", path+"/image", map[string]any{"gpuType": "nope"}, nil, 400)
+	c.json("POST", path+"/image", map[string]any{"gpuType": "L40"}, nil, 202)
+	c.json("POST", path+"/image", map[string]any{}, nil, 409)
+	c.json("PUT", path+"/image", map[string]any{"key": upload(c)}, nil, 204)
+	c.json("POST", path+"/video", map[string]any{}, nil, 202)
+	c.json("POST", base+"/renders", nil, nil, 409)
+	if _, err := s.db.Exec(ctx, `UPDATE "Scene" SET "selectedAssetId" = "keyframeAssetId"`); err != nil {
+		t.Fatal(err)
+	}
+	render := c.json("POST", base+"/renders", nil, nil, 202)["operationId"].(string)
+	c.json("POST", base+"/renders", nil, nil, 409)
+	decision := "/api/v1/renders/" + render + "/decision"
+	c.json("POST", decision, map[string]any{"decision": "APPROVED"}, nil, 403)
+	approver := login("APPROVER")
+	approver.json("POST", decision, map[string]any{"decision": "APPROVED"}, nil, 404)
+	for _, sql := range []string{
+		`UPDATE "Render" SET "status" = 'AWAITING_APPROVAL', "outputAssetId" = (SELECT "id" FROM "Asset" LIMIT 1)`,
+		`INSERT INTO "QaReport" ("id","renderId","verdict","checks") SELECT gen_random_uuid(), "id", 'FAIL', '[]' FROM "Render"`,
+	} {
+		if _, err := s.db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approver.json("POST", decision, map[string]any{"decision": "APPROVED"}, nil, 409)
+	approver.json("POST", decision, map[string]any{"decision": "APPROVED", "overrideReason": "checked it by eye"}, nil, 204)
+	approver.json("POST", decision, map[string]any{"decision": "REJECTED"}, nil, 409)
+}
+
+func TestFrames(t *testing.T) {
+	for ms, want := range map[int]int{1000: 25, 2000: 49, 3000: 73, 5000: 121} {
+		if got := frames(ms); got != want {
+			t.Errorf("frames(%d) = %d, want %d", ms, got, want)
+		}
 	}
 }

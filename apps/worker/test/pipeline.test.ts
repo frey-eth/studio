@@ -276,4 +276,17 @@ describe('cancellation and events', () => {
     expect(first).toMatchObject({ status: 'CLOSED', actualMicros: 0n });
     expect((await session()).gpuType).toBe('RTX 4090');
   });
+
+  it('replaces the pod when another GPU is chosen, and fills the scene', async () => {
+    h = await createHarness();
+    const image = await h.jobs.create(imageInput);
+    await h.jobs.run(image.id);
+    const price = h.deps.cloud.hourlyRateUsd.bind(h.deps.cloud);
+    h.deps.cloud.hourlyRateUsd = () => price('RTX 4090');
+    const next = await h.jobs.create(imageInput, 2);
+    await db.generationJob.update({ where: { id: next.id }, data: { gpuType: 'L40' } });
+    expect(await h.jobs.run(next.id)).toMatchObject({ status: 'SUCCEEDED' });
+    expect((await session()).gpuType).toBe('L40');
+    expect(await db.gpuSession.count({ where: { status: 'CLOSED' } })).toBe(1);
+  });
 });

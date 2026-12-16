@@ -13,6 +13,7 @@ export interface FakePod {
 export class FakeRunPod {
   url = '';
   price = 0.89;
+  communityPrice = 0.34;
   /** Hourly rate reported by created pods; defaults to the catalog price. */
   podCost: number | undefined;
   terminateFails = false;
@@ -30,7 +31,9 @@ export class FakeRunPod {
     const { server, url } = await listen(async (req, res) => {
       const { pathname } = new URL(req.url ?? '/', 'http://fake');
       if (pathname === '/v2/catalog/gpus') {
-        return reply(res, 200, { gpus: [{ id: 'RTX 4090', price: { secure: this.price } }] });
+        return reply(res, 200, {
+          gpus: [{ id: 'RTX 4090', price: { secure: this.price, community: this.communityPrice } }],
+        });
       }
       if (pathname === '/v2/pods' && req.method === 'POST') {
         const body = JSON.parse((await readBody(req)).toString()) as { name: string };

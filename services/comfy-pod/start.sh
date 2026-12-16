@@ -22,6 +22,14 @@ for dir in diffusion_models text_encoders vae; do
   ln -s "$MODELS_ROOT/$dir" "$COMFY_DIR/models/$dir"
 done
 
+# 2b. Fail fast, with a readable reason, if the GPU is not usable from Python.
+echo "--- GPU diagnostics" >&2
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader >&2 || echo "nvidia-smi failed" >&2
+if ! python -c "import torch,sys; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'available', torch.cuda.is_available()); sys.exit(0 if torch.cuda.is_available() else 1)" >&2; then
+  echo "CUDA is not usable in this container (driver too old for CUDA 12.8, or no GPU); exiting" >&2
+  exit 3
+fi
+
 # 3. ComfyUI on loopback only, then the authenticating proxy on the public port.
 cd "$COMFY_DIR"
 python main.py --listen 127.0.0.1 --port "${COMFY_INTERNAL_PORT:-8189}" --disable-auto-launch &

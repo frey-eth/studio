@@ -34,14 +34,26 @@ const PodPage = z.object({
   pagination: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }),
 });
 const Catalog = z.object({
-  gpus: z.array(z.object({ id: z.string(), price: z.object({ secure: z.number().nullish() }) })),
+  gpus: z.array(
+    z.object({
+      id: z.string(),
+      price: z.object({ secure: z.number().nullish(), community: z.number().nullish() }),
+    }),
+  ),
 });
 
 export interface RunPodOptions {
   apiKey: string;
   image: string;
-  networkVolumeId: string;
-  dataCenterId: string;
+  /**
+   * COMMUNITY is cheaper but has no network volumes, so the models are downloaded on
+   * every pod start. SECURE mounts a network volume that keeps them.
+   */
+  cloud?: 'SECURE' | 'COMMUNITY';
+  /** Required for SECURE. */
+  networkVolumeId?: string;
+  /** Required for SECURE. */
+  dataCenterId?: string;
   baseUrl?: string;
   containerDiskGb?: number;
   podUrl?: (podId: string, port: number) => string;
@@ -49,7 +61,15 @@ export interface RunPodOptions {
 }
 
 export class RunPodClient implements CloudGpu {
-  constructor(private readonly options: RunPodOptions) {}
+  constructor(private readonly options: RunPodOptions) {
+    if (this.cloud === 'SECURE' && (!options.networkVolumeId || !options.dataCenterId)) {
+      throw new Error('Secure Cloud needs a network volume id and a data center');
+    }
+  }
+
+  private get cloud(): 'SECURE' | 'COMMUNITY' {
+    return this.options.cloud ?? 'SECURE';
+  }
 
   private send(path: string, init: RequestOptions = {}): Promise<Response> {
     return request(`${this.options.baseUrl ?? 'https://api.runpod.io'}/v2${path}`, {
@@ -65,8 +85,11 @@ export class RunPodClient implements CloudGpu {
 
   async hourlyRateUsd(gpuType: string): Promise<number> {
     const body = await (await this.send('/catalog/gpus', { attempts: 3 })).json();
-    const price = Catalog.parse(body).gpus.find((g) => g.id === gpuType)?.price.secure;
-    if (!price || price <= 0) throw new Error(`No Secure Cloud price for GPU "${gpuType}"`);
+    const entry = Catalog.parse(body).gpus.find((g) => g.id === gpuType)?.price;
+    const price = this.cloud === 'SECURE' ? entry?.secure : entry?.community;
+    if (!price || price <= 0) {
+      throw new Error(`No ${this.cloud} Cloud price for GPU "${gpuType}"`);
+    }
     return price;
   }
 
@@ -77,12 +100,17 @@ export class RunPodClient implements CloudGpu {
       body: JSON.stringify({
         name: req.name,
         image: this.options.image,
-        // Network volumes are Secure Cloud only.
-        cloud: 'SECURE',
+        cloud: this.cloud,
         gpu: { id: req.gpuType, count: 1 },
-        dataCenterIds: [this.options.dataCenterId],
-        disk: this.options.containerDiskGb ?? 30,
-        mounts: { network: [{ volumeId: this.options.networkVolumeId, path: '/workspace' }] },
+        ...(this.cloud === 'SECURE'
+          ? {
+              // Network volumes are Secure Cloud only.
+              dataCenterIds: [this.options.dataCenterId],
+              mounts: { network: [{ volumeId: this.options.networkVolumeId, path: '/workspace' }] },
+            }
+          : {}),
+        // Community pods keep the 18 GB of models on this disk.
+        disk: this.options.containerDiskGb ?? (this.cloud === 'SECURE' ? 30 : 60),
         ports: ['8188/http'],
         env: req.env,
         stopAt: req.stopAt.toISOString(),

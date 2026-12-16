@@ -111,6 +111,36 @@ describe('ComfyUIProvider', () => {
 });
 
 describe('RunPodClient', () => {
+  it('creates a Community pod without volume or data center, at the Community price', async () => {
+    const fake = await new FakeRunPod().start();
+    const client = new RunPodClient({
+      apiKey: 'k',
+      image: 'img',
+      cloud: 'COMMUNITY',
+      baseUrl: fake.url,
+      retryDelayMs: 1,
+    });
+    expect(await client.hourlyRateUsd('RTX 4090')).toBe(0.34);
+    await client.createPod({
+      name: 'n',
+      gpuType: 'RTX 4090',
+      stopAt: new Date('2026-12-14T10:00:00Z'),
+      idempotencyKey: 'key-2',
+      env: {},
+    });
+    const body = fake.creates[0]?.body ?? {};
+    expect(body).toMatchObject({ cloud: 'COMMUNITY', disk: 60 });
+    expect(body).not.toHaveProperty('mounts');
+    expect(body).not.toHaveProperty('dataCenterIds');
+    await fake.stop();
+  });
+
+  it('refuses Secure Cloud without a network volume', () => {
+    expect(() => new RunPodClient({ apiKey: 'k', image: 'img', cloud: 'SECURE' })).toThrow(
+      /network volume/,
+    );
+  });
+
   it('creates a Secure Cloud pod with a deadline and idempotency key', async () => {
     const fake = await new FakeRunPod().start();
     const client = new RunPodClient({

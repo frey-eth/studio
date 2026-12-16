@@ -16,10 +16,14 @@ const Env = z
     GPU_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(GPU_BUDGET_CEILING_USD).default(47),
     GPU_SESSION_MAX_USD: z.coerce.number().positive().max(GPU_BUDGET_CEILING_USD).default(2),
     GPU_IDLE_SECONDS: z.coerce.number().int().min(30).default(300),
+    /** Time allowed for the pod to boot. The first boot downloads the models, so raise it then. */
+    GPU_BOOT_TIMEOUT_SECONDS: z.coerce.number().int().min(120).max(3600).default(600),
     POD_NAMESPACE: z
       .string()
       .regex(/^[a-z0-9-]{3,30}$/)
       .default('yelio-dev'),
+    /** COMMUNITY is cheaper but cannot mount a network volume: models download on every start. */
+    RUNPOD_CLOUD: z.enum(['SECURE', 'COMMUNITY']).default('COMMUNITY'),
     RUNPOD_API_KEY: optional,
     RUNPOD_GPU_TYPE: optional,
     RUNPOD_POD_IMAGE: optional,
@@ -49,10 +53,11 @@ const Env = z
         'RUNPOD_API_KEY',
         'RUNPOD_GPU_TYPE',
         'RUNPOD_POD_IMAGE',
-        'RUNPOD_NETWORK_VOLUME_ID',
-        'RUNPOD_DATA_CENTER',
         'POD_TOKEN_SECRET',
       ], 'when GPU_BACKEND=runpod');
+      if (env.RUNPOD_CLOUD === 'SECURE') {
+        require(['RUNPOD_NETWORK_VOLUME_ID', 'RUNPOD_DATA_CENTER'], 'when RUNPOD_CLOUD=SECURE');
+      }
       if (env.POD_TOKEN_SECRET !== undefined && env.POD_TOKEN_SECRET.length < 32) {
         ctx.addIssue({ code: 'custom', path: ['POD_TOKEN_SECRET'], message: 'min 32 characters' });
       }

@@ -25,7 +25,11 @@ FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d150
 ARG COMFYUI_REF=81ede5430d11d1b4020e8bf0d84fbf990896696e
 ARG TORCH_VERSION=2.9.1
 ARG TORCHVISION_VERSION=0.24.1
-ENV DEBIAN_FRONTEND=noninteractive \
+# Without these the NVIDIA container runtime may expose the GPU without the compute
+# libraries (torch then fails with "CUDA unknown error"). nvidia/cuda images set them too.
+ENV NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PYTHONUNBUFFERED=1
 

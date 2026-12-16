@@ -55,7 +55,11 @@ describe('the worker ComfyUIProvider through the pod auth proxy', () => {
   });
 
   it('a provider with the wrong token cannot do anything', async () => {
-    const provider = new ComfyUIProvider({ baseUrl: proxyUrl, token: 'x'.repeat(30), retryDelayMs: 1 });
+    const provider = new ComfyUIProvider({
+      baseUrl: proxyUrl,
+      token: 'x'.repeat(30),
+      retryDelayMs: 1,
+    });
     expect(await provider.isReady()).toBe(false);
     await expect(provider.uploadInput(new Uint8Array([1]), 'in.png')).rejects.toThrow();
     expect(comfy.uploads).toHaveLength(0);

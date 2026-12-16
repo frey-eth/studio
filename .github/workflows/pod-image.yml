@@ -1,0 +1,41 @@
+name: Build GPU pod image
+
+# Builds services/comfy-pod and pushes it to GitHub Container Registry using the
+# repository's own token: no registry password is stored anywhere.
+# The first push creates a PRIVATE package; make it public once (Package settings ->
+# Change visibility) so RunPod can pull it without credentials.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'services/comfy-pod/**'
+      - '.github/workflows/pod-image.yml'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/${OWNER}/yelio-comfy-pod" >> "$GITHUB_ENV"
+          docker build --platform linux/amd64 -t "ghcr.io/${OWNER}/yelio-comfy-pod:${GITHUB_SHA::12}" services/comfy-pod
+
+      - name: Push
+        run: |
+          docker push "${IMAGE}:${GITHUB_SHA::12}"
+          docker tag "${IMAGE}:${GITHUB_SHA::12}" "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+          echo "Pushed ${IMAGE}:${GITHUB_SHA::12}" >> "$GITHUB_STEP_SUMMARY"

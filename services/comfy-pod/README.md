@@ -4,13 +4,13 @@ What runs on the rented GPU: ComfyUI on `127.0.0.1:8189`, and an authenticating 
 
 ## Parts
 
-| File | Purpose |
-|---|---|
-| `src/proxy.ts` | Bearer-token proxy (HTTP and WebSocket). Constant-time token check, route allowlist, 64 MiB body cap, no dependencies. Refuses to start with a token under 24 characters. |
-| `src/models.ts` | Downloads the pinned model files, checks size and sha256, writes a `.verified` marker so later boots skip hashing 18 GB. A mismatching download is deleted, never used. |
-| `models.manifest.json` | The three Wan 2.2 5B files, pinned to one Hugging Face commit, with sha256 and size taken from Hugging Face's LFS metadata. |
-| `start.sh` | Entry point: checks token, ensures models, links model folders to the volume, starts ComfyUI and the proxy; exits if either dies. |
-| `Dockerfile` | Ubuntu 24.04 (digest pinned), Python 3.12, torch 2.9.1 + cu128, ComfyUI pinned to commit `81ede54…` (release v0.49.0). |
+| File                   | Purpose                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/proxy.ts`         | Bearer-token proxy (HTTP and WebSocket). Constant-time token check, route allowlist, 64 MiB body cap, no dependencies. Refuses to start with a token under 24 characters. |
+| `src/models.ts`        | Downloads the pinned model files, checks size and sha256, writes a `.verified` marker so later boots skip hashing 18 GB. A mismatching download is deleted, never used.   |
+| `models.manifest.json` | The three Wan 2.2 5B files, pinned to one Hugging Face commit, with sha256 and size taken from Hugging Face's LFS metadata.                                               |
+| `start.sh`             | Entry point: checks token, ensures models, links model folders to the volume, starts ComfyUI and the proxy; exits if either dies.                                         |
+| `Dockerfile`           | Ubuntu 24.04 (digest pinned), Python 3.12, torch 2.9.1 + cu128, ComfyUI pinned to commit `81ede54…` (release v0.49.0).                                                    |
 
 Allowed routes (anything else is a 404 even with a valid token): `GET /system_stats`, `POST /upload/image`, `POST /prompt`, `GET|POST /queue`, `GET /history/<id>`, `GET /view`, `POST /interrupt`, `GET /ws`.
 

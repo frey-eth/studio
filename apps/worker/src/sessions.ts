@@ -20,6 +20,8 @@ const DEAD_POD = new Set(['EXITED', 'ERROR', 'TERMINATED']);
  * every pod carries a provider-side deadline, and a session is only marked closed
  * after the provider confirms the pod is gone.
  */
+const NO_STOCK = /no longer any instances|no instances/i;
+
 export class SessionManager {
   constructor(private readonly deps: Deps) {}
 
@@ -64,10 +66,29 @@ export class SessionManager {
     return this.open(neededMs);
   }
 
-  private open(neededMs: number): Promise<GpuSession> {
+  /** `gpuType` may list several types, best first: cloud stock runs out. */
+  private async open(neededMs: number): Promise<GpuSession> {
+    const types = this.deps.settings.gpuType
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    let last: unknown;
+    for (const gpuType of types) {
+      try {
+        return await this.openOn(gpuType, neededMs);
+      } catch (error) {
+        if (!(error instanceof Error && NO_STOCK.test(error.message))) throw error;
+        this.deps.log.warn({ gpuType }, 'GPU type out of stock, trying the next one');
+        last = error;
+      }
+    }
+    throw last;
+  }
+
+  private openOn(gpuType: string, neededMs: number): Promise<GpuSession> {
     return withSpan('gpu.session.open', {}, async () => {
       const { db, ledger, cloud, settings, log } = this.deps;
-      const rate = BigInt(Math.ceil((await cloud.hourlyRateUsd(settings.gpuType)) * 1_000_000));
+      const rate = BigInt(Math.ceil((await cloud.hourlyRateUsd(gpuType)) * 1_000_000));
       const now = this.deps.now();
       const month = `${settings.ledgerPrefix}${monthOf(now)}`;
       const period = await ledger.ensurePeriod('GPU', month, settings.monthlyLimitMicros);
@@ -88,7 +109,7 @@ export class SessionManager {
             data: {
               id,
               activeSlot: 1,
-              gpuType: settings.gpuType,
+              gpuType,
               hourlyRateMicros: rate,
               maxCostMicros: maxCost,
               stopAt,
@@ -117,7 +138,7 @@ export class SessionManager {
       try {
         const pod = await cloud.createPod({
           name: this.podName(id),
-          gpuType: settings.gpuType,
+          gpuType,
           stopAt,
           idempotencyKey: id,
           env: { COMFY_AUTH_TOKEN: settings.podToken(id) },

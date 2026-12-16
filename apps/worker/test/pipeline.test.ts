@@ -260,4 +260,20 @@ describe('cancellation and events', () => {
     expect(statuses.at(-1)).toBe('SUCCEEDED');
     expect(events.some((e) => e.type === 'gpu.session')).toBe(true);
   });
+
+  it('moves to the next GPU type when one is out of stock, without spending', async () => {
+    h = await createHarness({ gpuType: 'RTX 3090, RTX 4090' });
+    const price = h.deps.cloud.hourlyRateUsd.bind(h.deps.cloud);
+    h.deps.cloud.hourlyRateUsd = () => price('RTX 4090');
+    const create = h.deps.cloud.createPod.bind(h.deps.cloud);
+    h.deps.cloud.createPod = (req) =>
+      req.gpuType === 'RTX 3090'
+        ? Promise.reject(new Error('There are no longer any instances available'))
+        : create(req);
+    const job = await h.jobs.create(imageInput);
+    expect(await h.jobs.run(job.id)).toMatchObject({ status: 'SUCCEEDED' });
+    const first = await db.gpuSession.findFirstOrThrow({ where: { gpuType: 'RTX 3090' } });
+    expect(first).toMatchObject({ status: 'CLOSED', actualMicros: 0n });
+    expect((await session()).gpuType).toBe('RTX 4090');
+  });
 });

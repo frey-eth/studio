@@ -1,6 +1,6 @@
 import type { Db, Prisma } from '@yelio/db';
 
-export type DomainEventType = 'job.updated' | 'gpu.session' | 'budget.alert';
+export type DomainEventType = 'job.updated' | 'gpu.session' | 'budget.alert' | 'campaign.updated';
 
 type Tx = Prisma.TransactionClient | Db;
 

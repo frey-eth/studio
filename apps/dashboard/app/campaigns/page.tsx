@@ -1,0 +1,262 @@
+'use client';
+
+import { useCallback, useEffect, useState, type SubmitEvent } from 'react';
+import { api, ApiError, usd } from '../../lib/api';
+
+interface Kit {
+  id: string;
+  name: string;
+  version: number;
+}
+interface Summary {
+  id: string;
+  name: string;
+  status: string;
+}
+interface Detail extends Summary {
+  costMicros: string;
+  run: { status: string; error: string | null } | null;
+  concepts: { id: string; status: string; content: Record<string, string> }[];
+  research: { insights: { finding: string; sourceUrl: string }[] } | null;
+}
+
+const post = (path: string, body?: unknown) =>
+  api<{ id: string }>(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+const value = (form: FormData, name: string) => {
+  const v = form.get(name);
+  return typeof v === 'string' ? v : '';
+};
+
+export default function Campaigns() {
+  const [kits, setKits] = useState<Kit[]>([]);
+  const [list, setList] = useState<Summary[]>([]);
+  const [selected, setSelected] = useState('');
+  const [detail, setDetail] = useState<Detail>();
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const [k, c] = await Promise.all([
+        api<{ items: Kit[] }>('/brand-kits'),
+        api<{ items: Summary[] }>('/campaigns'),
+      ]);
+      setKits(k.items);
+      setList(c.items);
+      setDetail(selected ? await api<Detail>(`/campaigns/${selected}`) : undefined);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) window.location.assign('/login');
+      else setError(cause instanceof Error ? cause.message : 'Không tải được dữ liệu');
+    }
+  }, [selected]);
+
+  useEffect(() => {
+    void refresh();
+    const stream = new EventSource('/api/v1/events');
+    stream.addEventListener('campaign.updated', () => void refresh());
+    const timer = setInterval(() => void refresh(), 10_000);
+    return () => {
+      stream.close();
+      clearInterval(timer);
+    };
+  }, [refresh]);
+
+  async function act(work: () => Promise<unknown>) {
+    setError('');
+    try {
+      await work();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Thao tác thất bại');
+    }
+    await refresh();
+  }
+
+  function saveKit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    void act(async () => {
+      await post('/brand-kits', {
+        name: value(data, 'name'),
+        language: value(data, 'language'),
+        voiceGuide: value(data, 'voiceGuide'),
+        bannedPhrases: value(data, 'banned').split(','),
+      });
+      form.reset();
+    });
+  }
+
+  function createCampaign(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    void act(async () => {
+      const { id } = await post('/campaigns', {
+        name: value(data, 'name'),
+        brandKitId: value(data, 'brandKitId'),
+        objective: value(data, 'objective'),
+        brief: {
+          goal: value(data, 'goal'),
+          audience: value(data, 'audience'),
+          keyMessage: value(data, 'keyMessage'),
+          callToAction: value(data, 'callToAction'),
+          durationSec: Number(value(data, 'durationSec')),
+        },
+      });
+      form.reset();
+      setSelected(id);
+    });
+  }
+
+  const running = detail?.run?.status === 'QUEUED' || detail?.run?.status === 'RUNNING';
+
+  return (
+    <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">
+      <header className="flex items-center justify-between">
+        <h1 className="text-xl font-semibold">Chiến dịch</h1>
+        <a className="btn-ghost" href="/">
+          Video và GPU
+        </a>
+      </header>
+      {error && <p className="card border-red-900 text-sm text-red-400">{error}</p>}
+
+      <section className="grid items-start gap-5 md:grid-cols-2">
+        <details className="card" open={kits.length === 0}>
+          <summary className="cursor-pointer font-medium">1. Thương hiệu ({kits.length})</summary>
+          <form onSubmit={saveKit} className="mt-3 space-y-3">
+            <input className="field" name="name" placeholder="Tên thương hiệu" required />
+            <input className="field" name="language" defaultValue="vi" placeholder="Mã ngôn ngữ" />
+            <textarea
+              className="field"
+              name="voiceGuide"
+              rows={5}
+              placeholder="Sản phẩm làm gì, cho ai, giọng điệu thế nào"
+              required
+            />
+            <input className="field" name="banned" placeholder="Cụm từ cấm, cách nhau bằng dấu phẩy" />
+            <button className="btn">Lưu (trùng tên sẽ tạo phiên bản mới)</button>
+          </form>
+        </details>
+
+        <details className="card" open={kits.length > 0 && list.length === 0}>
+          <summary className="cursor-pointer font-medium">2. Tạo chiến dịch</summary>
+          <form onSubmit={createCampaign} className="mt-3 space-y-3">
+            <input className="field" name="name" placeholder="Tên chiến dịch" required />
+            <select className="field" name="brandKitId" required>
+              {kits.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name} (v{k.version})
+                </option>
+              ))}
+            </select>
+            <select className="field" name="objective">
+              <option value="BRAND_AWARENESS">Nhận biết thương hiệu</option>
+              <option value="USER_ACQUISITION">Thu hút người dùng</option>
+              <option value="EXPERT_ACQUISITION">Thu hút chuyên gia</option>
+            </select>
+            <textarea className="field" name="goal" minLength={10} placeholder="Mục tiêu" required />
+            <textarea
+              className="field"
+              name="audience"
+              minLength={5}
+              placeholder="Khán giả"
+              required
+            />
+            <input className="field" name="keyMessage" placeholder="Thông điệp chính" />
+            <input className="field" name="callToAction" placeholder="Lời kêu gọi hành động" />
+            <input
+              className="field"
+              name="durationSec"
+              type="number"
+              min={10}
+              max={40}
+              defaultValue={20}
+            />
+            <button className="btn" disabled={kits.length === 0}>
+              Tạo
+            </button>
+          </form>
+        </details>
+      </section>
+
+      <nav className="flex flex-wrap gap-2">
+        {list.map((c) => (
+          <button
+            key={c.id}
+            className={`btn-ghost ${c.id === selected ? 'border-amber-400' : ''}`}
+            onClick={() => setSelected(c.id)}
+          >
+            {c.name}
+          </button>
+        ))}
+      </nav>
+
+      {detail && (
+        <section className="space-y-4">
+          <div className="card flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-medium">{detail.name}</h2>
+              <p className="text-sm text-zinc-400">
+                {detail.status} · đã tốn {usd(detail.costMicros)}
+              </p>
+              {detail.run?.status === 'FAILED' && (
+                <p className="text-sm text-red-400">{detail.run.error}</p>
+              )}
+            </div>
+            <button
+              className="btn"
+              disabled={running}
+              onClick={() => void act(() => post(`/campaigns/${detail.id}/concepts:generate`))}
+            >
+              {running ? 'Claude đang nghiên cứu…' : 'Tạo 5 concept (tốn phí Claude)'}
+            </button>
+          </div>
+
+          {detail.concepts.map((k) => (
+            <article
+              key={k.id}
+              className={`card space-y-2 ${k.status === 'SELECTED' ? 'border-amber-400' : ''}`}
+            >
+              <h3 className="font-medium">{k.content.title}</h3>
+              <p className="text-amber-300">{k.content.hook}</p>
+              <p className="text-sm">{k.content.narrative}</p>
+              <p className="text-xs text-zinc-400">
+                Hình ảnh: {k.content.visualStyle} · Cảm xúc: {k.content.targetEmotion}
+              </p>
+              <p className="text-xs text-zinc-500">{k.content.rationale}</p>
+              <button
+                className="btn-ghost"
+                disabled={k.status === 'SELECTED'}
+                onClick={() => void act(() => post(`/concepts/${k.id}/select`))}
+              >
+                {k.status === 'SELECTED' ? 'Đã chọn' : 'Chọn concept này'}
+              </button>
+            </article>
+          ))}
+
+          {detail.research && (
+            <details className="card">
+              <summary className="cursor-pointer font-medium">Nghiên cứu</summary>
+              <ul className="mt-3 space-y-2 text-sm">
+                {detail.research.insights.map((i, n) => (
+                  <li key={n}>
+                    {i.finding}{' '}
+                    {/^https?:\/\//.test(i.sourceUrl) && (
+                      <a className="text-sky-400" href={i.sourceUrl} target="_blank" rel="noreferrer">
+                        nguồn
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}

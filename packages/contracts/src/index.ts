@@ -38,3 +38,32 @@ export const GenerationSpec = z.discriminatedUnion('kind', [
 ]);
 export type GenerationSpec = z.infer<typeof GenerationSpec>;
 export type GenerationSpecInput = z.input<typeof GenerationSpec>;
+
+export const Objective = z.enum(['BRAND_AWARENESS', 'USER_ACQUISITION', 'EXPERT_ACQUISITION']);
+
+export const CampaignBrief = z.object({
+  goal: z.string().min(10).max(1000),
+  audience: z.string().min(5).max(1000),
+  keyMessage: z.string().max(500),
+  callToAction: z.string().max(120),
+  durationSec: z.number().int().min(10).max(40),
+  constraints: z.array(z.string().max(200)).max(20).default([]),
+});
+export type CampaignBrief = z.infer<typeof CampaignBrief>;
+
+export const Concept = z.object({
+  title: z.string(),
+  hook: z.string(),
+  narrative: z.string(),
+  visualStyle: z.string(),
+  targetEmotion: z.string(),
+  rationale: z.string(),
+});
+export type Concept = z.infer<typeof Concept>;
+/** The model is asked for this shape; the count of five is checked after it replies. */
+export const ConceptSet = z.object({ concepts: z.array(Concept) });
+
+export const ResearchInsights = z.object({
+  insights: z.array(z.object({ finding: z.string(), sourceUrl: z.string() })),
+});
+export type ResearchInsights = z.infer<typeof ResearchInsights>;

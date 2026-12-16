@@ -55,7 +55,7 @@ func setup(t *testing.T) (*Server, func(role string) *client, string) {
 	}
 	t.Cleanup(s.db.Close)
 	_, err = s.db.Exec(context.Background(),
-		`TRUNCATE "User","AuthSession","IdempotencyRecord","GenerationJob","OutboxEvent","EventLog","GpuSession","BudgetPeriod","Asset" CASCADE`)
+		`TRUNCATE "User","AuthSession","IdempotencyRecord","GenerationJob","OutboxEvent","EventLog","GpuSession","BudgetPeriod","Asset","BrandKit","Campaign" CASCADE`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,4 +248,39 @@ func TestAssetsBudgetSessionsEvents(t *testing.T) {
 		}
 	}
 	t.Fatal("event not delivered")
+}
+
+func TestCampaignFlow(t *testing.T) {
+	s, login, _ := setup(t)
+	admin, editor := login("ADMIN"), login("EDITOR")
+	kit := map[string]any{"name": "Yelio", "language": "vi", "voiceGuide": "Warm and calm.", "bannedPhrases": []string{" x ", ""}}
+	editor.json("POST", "/api/v1/brand-kits", kit, nil, 403)
+	admin.json("POST", "/api/v1/brand-kits", kit, nil, 201)
+	second := admin.json("POST", "/api/v1/brand-kits", kit, nil, 201)
+	items := editor.json("GET", "/api/v1/brand-kits", nil, nil, 200)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["version"] != float64(2) {
+		t.Fatal(items)
+	}
+	campaign := map[string]any{"name": "c", "brandKitId": second["id"], "objective": "BRAND_AWARENESS",
+		"brief": map[string]any{"goal": "introduce the product", "audience": "workers", "durationSec": 20}}
+	bad := map[string]any{"name": "c", "brandKitId": second["id"], "objective": "NOPE", "brief": campaign["brief"]}
+	editor.json("POST", "/api/v1/campaigns", bad, nil, 400)
+	id := editor.json("POST", "/api/v1/campaigns", campaign, nil, 201)["id"].(string)
+
+	editor.json("POST", "/api/v1/campaigns/"+id+"/concepts:generate", nil, nil, 202)
+	editor.json("POST", "/api/v1/campaigns/"+id+"/concepts:generate", nil, nil, 409)
+	var queued int
+	_ = s.db.QueryRow(context.Background(), `SELECT count(*) FROM "OutboxEvent" WHERE "queue" = 'llm'`).Scan(&queued)
+	if queued != 1 {
+		t.Fatal("outbox rows", queued)
+	}
+	const concept = "33333333-3333-3333-3333-333333333333"
+	if _, err := s.db.Exec(context.Background(), `INSERT INTO "Concept" ("id","campaignId","batch","position","content") VALUES ($1,$2,1,1,'{"title":"t"}')`, concept, id); err != nil {
+		t.Fatal(err)
+	}
+	editor.json("POST", "/api/v1/concepts/"+concept+"/select", nil, nil, 204)
+	got := editor.json("GET", "/api/v1/campaigns/"+id, nil, nil, 200)
+	if got["status"] != "CONCEPT_SELECTED" || got["concepts"].([]any)[0].(map[string]any)["status"] != "SELECTED" {
+		t.Fatal(got)
+	}
 }

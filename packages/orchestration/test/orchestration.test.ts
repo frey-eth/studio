@@ -22,6 +22,7 @@ const redis = createRedis(process.env.TEST_REDIS_URL ?? 'redis://localhost:56379
 const queues = {
   gpu: createQueue(QUEUES.gpu, redis),
   maintenance: createQueue(QUEUES.maintenance, redis),
+  llm: createQueue(QUEUES.llm, redis),
 };
 const image = {
   kind: 'TEXT_TO_IMAGE',
@@ -91,6 +92,7 @@ describe('outbox', () => {
     const broken = {
       gpu: { add: () => Promise.reject(new Error('redis down')) },
       maintenance: queues.maintenance,
+      llm: queues.llm,
     };
     const failing = new OutboxPublisher({ db, queues: broken as never });
     await expect(failing.publishOnce()).rejects.toThrow('redis down');

@@ -15,6 +15,11 @@ const Env = z
     REDIS_URL: z.string().startsWith('redis').default('redis://localhost:56379'),
     GPU_BACKEND: z.enum(['fake', 'runpod']).default('fake'),
     GPU_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(GPU_BUDGET_CEILING_USD).default(47),
+    /** Claude spend has its own monthly cap. 'fake' returns canned concepts, for local runs. */
+    LLM_BACKEND: z.enum(['anthropic', 'fake']).default('anthropic'),
+    LLM_BUDGET_LIMIT_USD: z.coerce.number().min(0).max(100).default(5),
+    LLM_MODEL: z.string().default('claude-opus-5-5'),
+    ANTHROPIC_API_KEY: optional,
     GPU_SESSION_MAX_USD: z.coerce.number().positive().max(GPU_BUDGET_CEILING_USD).default(2),
     GPU_IDLE_SECONDS: z.coerce.number().int().min(30).default(300),
     /** Time allowed for the pod to boot. The first boot downloads the models, so raise it then. */
@@ -62,6 +67,9 @@ const Env = z
       if (env.POD_TOKEN_SECRET !== undefined && env.POD_TOKEN_SECRET.length < 32) {
         ctx.addIssue({ code: 'custom', path: ['POD_TOKEN_SECRET'], message: 'min 32 characters' });
       }
+    }
+    if (env.LLM_BACKEND === 'fake' && env.NODE_ENV === 'production') {
+      ctx.addIssue({ code: 'custom', path: ['LLM_BACKEND'], message: 'fake is not allowed' });
     }
     if (env.GPU_BACKEND === 'fake' && env.NODE_ENV === 'production') {
       ctx.addIssue({

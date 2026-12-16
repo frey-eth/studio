@@ -5,11 +5,13 @@ import { Redis } from 'ioredis';
 export const QUEUES = {
   gpu: 'gpu',
   maintenance: 'maintenance',
+  llm: 'llm',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
 export const JOB_NAMES = {
   generate: 'generate',
+  concepts: 'concepts',
   stopSession: 'stop-session',
   watchdog: 'watchdog',
   pruneEvents: 'prune-events',

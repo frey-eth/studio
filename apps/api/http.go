@@ -132,6 +132,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.handle(editor, s.cancelJob))
 	mux.HandleFunc("POST /api/v1/jobs/{id}/retry", s.handle(editor, s.retryJob))
 
+	mux.HandleFunc("GET /api/v1/brand-kits", s.handle(nil, s.listBrandKits))
+	mux.HandleFunc("POST /api/v1/brand-kits", s.handle(admin, s.createBrandKit))
+	mux.HandleFunc("GET /api/v1/campaigns", s.handle(nil, s.listCampaigns))
+	mux.HandleFunc("POST /api/v1/campaigns", s.handle(editor, s.createCampaign))
+	mux.HandleFunc("GET /api/v1/campaigns/{id}", s.handle(nil, s.getCampaign))
+	mux.HandleFunc("POST /api/v1/campaigns/{id}/concepts:generate", s.handle(editor, s.generateConcepts))
+	mux.HandleFunc("POST /api/v1/concepts/{id}/select", s.handle(editor, s.selectConcept))
 	mux.HandleFunc("GET /api/v1/budget", s.handle(nil, s.getBudget))
 	mux.HandleFunc("PUT /api/v1/budget/GPU", s.handle(admin, s.putBudget))
 	mux.HandleFunc("GET /api/v1/gpu/sessions", s.handle(nil, s.listSessions))

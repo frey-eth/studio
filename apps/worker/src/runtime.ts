@@ -4,7 +4,9 @@ import { loadConfig, type Config } from '@yelio/config';
 import { createDb } from '@yelio/db';
 import { ComfyUIProvider, LocalStorage, R2Storage, RunPodClient } from '@yelio/providers';
 import { createLogger, initTelemetry } from '@yelio/telemetry';
+import { ConceptAgents } from './agents.js';
 import { JobRunner } from './jobs.js';
+import { ClaudeLlm, fakeLlm } from './llm.js';
 import { SessionManager } from './sessions.js';
 import type { Deps } from './settings.js';
 
@@ -91,11 +93,26 @@ export async function createRuntime() {
       : new LocalStorage(config.STORAGE_LOCAL_DIR);
 
   const sessions = new SessionManager(deps);
+  const fakeText = config.LLM_BACKEND === 'fake';
+  const agents = new ConceptAgents({
+    db,
+    log,
+    ledger: deps.ledger,
+    llm: fakeText
+      ? fakeLlm
+      : config.ANTHROPIC_API_KEY
+        ? new ClaudeLlm(config.ANTHROPIC_API_KEY, config.LLM_MODEL)
+        : undefined,
+    now: deps.now,
+    monthlyLimitMicros: usdToMicros(config.LLM_BUDGET_LIMIT_USD),
+    ledgerPrefix: fakeText ? 'fake:' : '',
+  });
   return {
     config,
     deps,
     storage,
     sessions,
+    agents,
     jobs: new JobRunner(deps, sessions, storage),
     async close() {
       await cloud.stop();

@@ -119,6 +119,9 @@ export default function Home() {
     <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">
       <header className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Yelio Video Factory</h1>
+        <a className="btn-ghost" href="/campaigns">
+          Chiến dịch
+        </a>
         <button
           className="btn-ghost"
           onClick={() =>

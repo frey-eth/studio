@@ -15,14 +15,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@yelio/budget": "workspace:*",
     "@yelio/config": "workspace:*",
     "@yelio/contracts": "workspace:*",
     "@yelio/db": "workspace:*",
+    "@yelio/orchestration": "workspace:*",
     "@yelio/providers": "workspace:*",
     "@yelio/telemetry": "workspace:*",
-    "@yelio/orchestration": "workspace:*",
     "bullmq": "^6.7.14",
-    "ioredis": "^6.2.0"
+    "ioredis": "^6.2.0",
+    "zod": "^4.6.7"
   }
 }

@@ -8,6 +8,7 @@ import {
   emitEvent,
 } from '@yelio/orchestration';
 import { Worker } from 'bullmq';
+import type { ConceptAgents } from './agents.js';
 import type { Redis } from 'ioredis';
 import type { JobRunner } from './jobs.js';
 import type { SessionManager } from './sessions.js';
@@ -24,6 +25,7 @@ export interface ServiceParts {
   deps: Deps;
   sessions: SessionManager;
   jobs: JobRunner;
+  agents?: ConceptAgents;
 }
 
 export class Orchestrator {
@@ -84,6 +86,7 @@ export class Orchestrator {
   async maintain(): Promise<void> {
     const { db, now } = this.parts.deps;
     await this.parts.sessions.sweep();
+    await this.parts.agents?.reapStale();
     const stalled = await db.generationJob.findMany({
       where: {
         status: { in: ['QUEUED', 'WAITING_BUDGET'] },
@@ -111,6 +114,7 @@ export async function startService(parts: ServiceParts, redis: Redis) {
   const queues = {
     gpu: createQueue(QUEUES.gpu, redis),
     maintenance: createQueue(QUEUES.maintenance, redis),
+    llm: createQueue(QUEUES.llm, redis),
   };
   // One pod, one job at a time, even with several worker processes.
   await queues.gpu.setGlobalConcurrency(1);
@@ -136,7 +140,12 @@ export async function startService(parts: ServiceParts, redis: Redis) {
     },
     { connection: redis, concurrency: 2 },
   );
-  for (const worker of [gpu, maintenance]) {
+  const llm = new Worker(
+    QUEUES.llm,
+    async (job) => parts.agents?.run((job.data as { runId: string }).runId),
+    { connection: redis, concurrency: 1, lockDuration: 5 * 60_000 },
+  );
+  for (const worker of [gpu, maintenance, llm]) {
     worker.on('failed', (job, err) => log.warn({ job: job?.name, err }, 'queue job failed'));
     worker.on('error', (err) => log.error({ err }, 'queue worker error'));
   }
@@ -151,7 +160,7 @@ export async function startService(parts: ServiceParts, redis: Redis) {
   return {
     async stop(): Promise<void> {
       publisher.stop();
-      await Promise.all([gpu.close(), maintenance.close()]);
+      await Promise.all([gpu.close(), maintenance.close(), llm.close()]);
       await Promise.all(Object.values(queues).map((q) => q.close()));
     },
   };

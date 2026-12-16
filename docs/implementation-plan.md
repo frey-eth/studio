@@ -69,3 +69,9 @@ Shared rules (generation parameters) are tested on both sides against
 `packages/contracts/fixtures/`. Built: auth, keyframe upload, jobs, budget view, GPU sessions
 and stop, event stream, dashboard, VPS compose. Not built: campaigns, concepts, storyboards,
 rendering, QA, approval. `PUT /budget/GPU` is refused: the limit is server configuration.
+
+### M3 first slice (2026-12-16)
+
+Built: Brand Kit (versioned), campaigns, market researcher (web search) and creative director
+(five concepts), banned-phrase guard, Claude budget (`LLM_BUDGET_LIMIT_USD`), concept selection.
+Not yet run against the real Claude API (no key). Not built: script, storyboard, eval set.

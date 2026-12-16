@@ -2,7 +2,7 @@
 
 Automated marketing video production with human approval and a hard GPU budget.
 
-**Status: M0 and M1a done; the GPU pod image (`services/comfy-pod`) is written but untested on a GPU.** The generation pipeline runs end to end against fake RunPod and ComfyUI servers. It has **not** run on a real GPU yet; there is no API or dashboard yet.
+**Status: M0 and M1a done. The first real GPU clip has been generated on RunPod (M1b partly done); M2 (API, queues, outbox) is in progress: queues and outbox are written, the API is not.** The generation pipeline runs end to end against fake RunPod and ComfyUI servers. It has **not** run on a real GPU yet; there is no API or dashboard yet.
 
 ## Run it locally (spends nothing)
 

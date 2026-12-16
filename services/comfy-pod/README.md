@@ -26,13 +26,17 @@ Push it to a registry RunPod can pull from, then set `RUNPOD_POD_IMAGE` to the t
 
 Models are about **18.1 GB** (9.99 + 6.74 + 1.41). A 30 GB volume leaves room for a second model, about $2.10 a month at the listed $0.07/GB/month. The first pod that mounts an empty volume downloads everything (billed GPU time, roughly the download time of 18 GB); later pods find the files verified and start straight away.
 
-## Not verified yet (checked in M1b with real hardware)
+## Verified on real hardware
 
-- That the CUDA 12.8 wheels run on the driver of the pod RunPod gives us.
-- That ComfyUI accepts our `prompt_id` UUIDs and the exact `/history` entry shape.
-- That the `Wan22ImageToVideoLatent` workflow runs on this ComfyUI commit and how long a clip takes.
-- That Hugging Face downloads from a RunPod datacenter are fast enough.
-- Pulling a private image from RunPod.
+Boots on a RunPod Community L40, downloads and checks the models, runs the Wan 2.2 workflow and returns a valid clip through the proxy. The Dockerfile sets `NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES`, and `start.sh` prints GPU diagnostics and exits with a clear message if CUDA is unusable.
+
+## Image builds
+
+Docker Desktop pushes of this 5 GB image kept failing on a flaky network. The workflow `.github/workflows/pod-image.yml` builds it on GitHub and pushes it to `ghcr.io/<owner>/yelio-comfy-pod:<commit>`. Set `RUNPOD_POD_IMAGE` to that tag.
+
+## Not verified yet
+
+- Full 121-frame clip time, and behaviour on an RTX 4090.
+- WebSocket progress through the proxy on a real pod.
+- That Hugging Face download speed is typical (one fresh download took under 6 minutes in total).
 - No keyframe (text-to-image) model is in the manifest yet; that choice is an M1b spike.
-
-Tests: `pnpm --filter @yelio/comfy-pod test` runs the proxy and downloader, including the worker's real `ComfyUIProvider` through the proxy against the fake ComfyUI.

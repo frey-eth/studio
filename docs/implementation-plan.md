@@ -19,6 +19,8 @@ A thin review page (preview + approve) ships in M4 so that MVP approval does not
 
 **M0 done.** **M1a done**, verified by `pnpm check` (lint, typecheck, 36 tests against real Postgres) and a CLI run on the fake backend.
 
+**M1b first real GPU run succeeded** (25-frame clip on a Community L40, $0.245 spent in total; see verified-facts). Still open in M1b: full 121-frame clip timing, `stopAt` drill, billing reconciliation, R2, keyframe model.
+
 **M1b pod image written** (`services/comfy-pod`: auth proxy, checksum-verified model manifest, Dockerfile, entrypoint; 22 tests, including the worker's `ComfyUIProvider` through the proxy). Not yet run on a GPU. Still needed from the user to finish M1b: RunPod account/key, registry for the image, R2 bucket/keys, spend approval.
 
 Carried forward:

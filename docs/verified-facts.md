@@ -34,3 +34,22 @@ Also checked against ComfyUI source (`master`): `POST /prompt` accepts a client 
 | Keyframe model and its licence. Candidate with reference images: Qwen-Image-Edit-2511 ([Apache 2.0](https://huggingface.co/Qwen/Qwen-Image-Edit-2511)); FLUX.1 schnell not yet checked | M1b spike | character consistency |
 | TTS vendor and quality in the content language | M4 | voice-over |
 | Hosted video provider, price and terms | M5 | fallback |
+
+
+## Verified on a real GPU (2026-12-16, M1b first run)
+
+One 25-frame (1.04 s) 704x1280 image-to-video clip on a RunPod **Community Cloud NVIDIA L40** (RTX 4090 was out of stock in every datacenter probed). Image built by GitHub Actions and pulled from GHCR.
+
+| Fact | Result |
+|---|---|
+| Pod image starts, models download and pass sha256, ComfyUI loads on CUDA 12.8 | yes (after adding `NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES`; the first attempt on another host failed with `CUDA unknown error`, cause not isolated: missing env or that host's driver) |
+| ComfyUI accepts our UUID as `prompt_id`; `/history` shape matches the provider | yes |
+| Output | h264, 704x1280, 24 fps, 25 frames, 299 KB; first frame is the input image, motion present |
+| Time from pod create to ready (image pull + 18 GB download + ComfyUI start) | 5 min 43 s, models downloaded fresh (Community has no network volume) |
+| Generation time, 25 frames | 58 s; a full 121-frame clip is not measured yet |
+| Cost | session $0.077 (L40 at $0.69/h), job share $0.011; total spent so far $0.245 including two aborted attempts |
+| Pod terminated afterwards, ledger settled, 0 pods left | yes |
+| Network volumes can be created through the REST API (`POST /v2/network-volumes`) and Secure Cloud availability is not shown by the catalog; availability can only be probed by trying to create a pod | yes |
+| Docker Desktop pushes of the 5 GB image failed 5 times on this network; a GitHub Actions build + GHCR push worked (8 min 52 s) and the package was publicly pullable | yes |
+
+Still unverified: a full 121-frame clip time, RTX 4090 behaviour, WebSocket progress through the proxy on a real pod, the R2 adapter, `stopAt` firing on its own, billing reconciliation against `/v2/billing/pods`, keyframe (text-to-image) model.
